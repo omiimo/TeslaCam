@@ -1,6 +1,6 @@
 # Tesla Dashcam Composer - Processing Report
 
-> Generated: 2026-02-21 19:10:56
+> Generated: 2026-02-21 20:29:20
 
 ---
 
@@ -8,13 +8,13 @@
 
 | Property | Value |
 |----------|-------|
-| Date | 2026-02-21 19:10:56 |
-| Session Duration | 0.0s |
+| Date | 2026-02-21 20:14:57 |
+| Session Duration | 14m 22s |
 | Mode | event |
 | Source | SavedClips |
 | Tasks | 1 |
-| Successful | 0 |
-| Failed | 1 |
+| Successful | 1 |
+| Failed | 0 |
 
 ---
 
@@ -50,7 +50,7 @@
 
 | # | Event | Clips | Est. Duration | Encode Time | Speed | Output Size | Status |
 |---|-------|-------|---------------|------------- |-------|-------------|--------|
-| 1 | 2025-12-06_11-27-53 | 11 | ~11 min | 0.0s | 25242.70x | - | FAILED |
+| 1 | 2025-12-06_11-27-53 | 11 | ~11 min | 14m 22s | 0.77x | 20.58 GB | OK |
 
 ---
 
@@ -59,12 +59,13 @@
 | Metric | Value |
 |--------|-------|
 | Total Videos | 1 |
-| Successful | 0 |
-| Failed | 1 |
-| Total Encode Time | 0.0s |
+| Successful | 1 |
+| Failed | 0 |
+| Total Encode Time | 14m 22s |
 | Total Footage | ~11 min |
-| Total Output Size | 0 B |
-| Session Wall Time | 0.0s |
+| Average Speed | 0.77x realtime |
+| Total Output Size | 20.58 GB |
+| Session Wall Time | 14m 22s |
 
 ---
 

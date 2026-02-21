@@ -177,8 +177,9 @@ def get_default_output():
     return os.path.join(SCRIPT_DIR, 'ComposedVideos')
 
 
-def find_ffmpeg():
-    """Locate ffmpeg executable (cross-platform)."""
+def _locate_ffmpeg():
+    """Search for ffmpeg on PATH and common install locations.
+    Returns the path if found, or None."""
     ffmpeg = shutil.which('ffmpeg')
     if ffmpeg:
         return ffmpeg
@@ -197,9 +198,112 @@ def find_ffmpeg():
     for path in candidates:
         if os.path.isfile(path):
             return path
-    hint = 'brew install ffmpeg' if IS_MACOS else 'winget install Gyan.FFmpeg'
-    print(f'ERROR: ffmpeg not found. Install: {hint}')
-    sys.exit(1)
+    return None
+
+
+def _check_ffmpeg_features(ffmpeg_path):
+    """Verify ffmpeg has drawtext filter and platform GPU encoder.
+    Returns (has_drawtext, has_gpu_encoder)."""
+    try:
+        filt = subprocess.run(
+            [ffmpeg_path, '-hide_banner', '-filters'],
+            capture_output=True, text=True, timeout=10,
+        )
+        enc = subprocess.run(
+            [ffmpeg_path, '-hide_banner', '-encoders'],
+            capture_output=True, text=True, timeout=10,
+        )
+        has_drawtext = 'drawtext' in filt.stdout
+        if IS_MACOS:
+            has_gpu = 'hevc_videotoolbox' in enc.stdout
+        else:
+            has_gpu = 'hevc_nvenc' in enc.stdout
+        return has_drawtext, has_gpu
+    except Exception:
+        return False, False
+
+
+def _run_setup_script():
+    """Run the platform-appropriate setup script to install dependencies.
+    Returns True if the script ran successfully."""
+    if IS_MACOS:
+        setup_script = os.path.join(SCRIPT_DIR, 'setup_mac.sh')
+        if not os.path.isfile(setup_script):
+            return False
+        print(f'\nRunning setup script: {setup_script}\n')
+        rc = subprocess.call(['bash', setup_script, '--auto'])
+        return rc == 0
+    else:
+        setup_script = os.path.join(SCRIPT_DIR, 'setup_windows.ps1')
+        if not os.path.isfile(setup_script):
+            return False
+        print(f'\nRunning setup script: {setup_script}\n')
+        rc = subprocess.call([
+            'powershell', '-ExecutionPolicy', 'Bypass', '-File',
+            setup_script, '-Auto',
+        ])
+        return rc == 0
+
+
+def find_ffmpeg():
+    """Locate ffmpeg executable. If not found or missing required features,
+    offer to run the setup script automatically."""
+    ffmpeg_path = _locate_ffmpeg()
+
+    # --- ffmpeg not found at all ---
+    if not ffmpeg_path:
+        print('FFmpeg not found on this system.')
+        setup_name = 'setup_mac.sh' if IS_MACOS else 'setup_windows.ps1'
+        setup_path = os.path.join(SCRIPT_DIR, setup_name)
+        if os.path.isfile(setup_path):
+            print(f'A setup script is available: {setup_name}')
+            try:
+                answer = input('Run it now to install dependencies? [Y/n] ').strip()
+            except EOFError:
+                answer = 'y'
+            if answer.lower() != 'n':
+                if _run_setup_script():
+                    # Re-check after setup
+                    ffmpeg_path = _locate_ffmpeg()
+                    if ffmpeg_path:
+                        print(f'FFmpeg installed: {ffmpeg_path}')
+                        return ffmpeg_path
+                print('ERROR: ffmpeg still not found after setup.')
+            else:
+                hint = 'bash setup_mac.sh' if IS_MACOS else (
+                    'powershell -ExecutionPolicy Bypass -File setup_windows.ps1')
+                print(f'You can run the setup manually:  {hint}')
+        else:
+            hint = 'brew install ffmpeg' if IS_MACOS else 'winget install Gyan.FFmpeg'
+            print(f'Install ffmpeg manually: {hint}')
+        sys.exit(1)
+
+    # --- ffmpeg found – check features ---
+    has_drawtext, _has_gpu = _check_ffmpeg_features(ffmpeg_path)
+    if not has_drawtext:
+        print(f'WARNING: ffmpeg at {ffmpeg_path} is missing the drawtext filter.')
+        if IS_MACOS:
+            print('  The drawtext filter requires the ffmpeg-full formula.')
+            print('  Hint: brew tap homebrew-ffmpeg/ffmpeg && '
+                  'brew install homebrew-ffmpeg/ffmpeg/ffmpeg-full')
+        setup_name = 'setup_mac.sh' if IS_MACOS else 'setup_windows.ps1'
+        setup_path = os.path.join(SCRIPT_DIR, setup_name)
+        if os.path.isfile(setup_path):
+            try:
+                answer = input(f'Run {setup_name} to fix this? [Y/n] ').strip()
+            except EOFError:
+                answer = 'y'
+            if answer.lower() != 'n':
+                if _run_setup_script():
+                    ffmpeg_path = _locate_ffmpeg()
+                    if ffmpeg_path:
+                        has_drawtext, _ = _check_ffmpeg_features(ffmpeg_path)
+                        if has_drawtext:
+                            print(f'FFmpeg features verified: {ffmpeg_path}')
+                            return ffmpeg_path
+                print('WARNING: drawtext still missing. Timestamps will be absent.')
+
+    return ffmpeg_path
 
 
 def check_gpu_encoder(ffmpeg_path):

@@ -48,26 +48,55 @@ Your Tesla saves dashcam footage as separate video files per camera per minute. 
 ## Requirements
 
 | Software | Minimum Version | Windows Install                     | macOS Install                |
-|----------|-----------------|-------------------------------------|------------------------------|
+| -------- | --------------- | ----------------------------------- | ---------------------------- |
 | Python   | 3.7+            | `winget install Python.Python.3.12` | `brew install python`        |
-| FFmpeg   | 5.0+            | `winget install Gyan.FFmpeg`        | `brew install ffmpeg`        |
+| FFmpeg   | 5.0+            | `winget install Gyan.FFmpeg`        | `brew install ffmpeg-full`\* |
+
+\* macOS needs the `ffmpeg-full` formula (from `homebrew-ffmpeg/ffmpeg` tap) for the drawtext filter and VideoToolbox GPU encoding.
+
+### Automatic Setup (recommended)
+
+Setup scripts are included that install **all** dependencies automatically:
+
+**macOS:**
+
+```bash
+bash setup_mac.sh
+```
+
+Installs: Xcode CLT, Homebrew, Python 3, ffmpeg-full (native ARM64 with drawtext + VideoToolbox).
+
+**Windows (PowerShell as Administrator):**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup_windows.ps1
+```
+
+Installs: Python 3, FFmpeg Gyan full build (drawtext + NVENC) via winget.
+
+> **Automatic trigger**: If you run the main script and ffmpeg is not found, it will offer to run the setup script for you automatically.
+
+### Manual Setup
 
 After installing, **restart your terminal** so commands are on your PATH.
 
 ### Verify Installation
 
 **Windows (PowerShell)**:
+
 ```powershell
 python --version    # Python 3.x
 ffmpeg -version     # ffmpeg version ...
 ```
 
 If `python` isn't found on Windows, use full path:
+
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" --version
 ```
 
 **macOS (Terminal)**:
+
 ```bash
 python3 --version    # Python 3.x
 ffmpeg -version      # ffmpeg version ...
@@ -80,11 +109,13 @@ If `brew` is not installed, get it from https://brew.sh
 ## Quick Start
 
 **Windows:**
+
 ```powershell
 cd D:\TESLADRIVE\TeslaCam
 ```
 
 **macOS** (USB drive mount point varies):
+
 ```bash
 cd /Volumes/TESLADRIVE/TeslaCam
 ```
@@ -143,33 +174,34 @@ python tesla_dashcam_composer.py [OPTIONS]
 
 ### Options
 
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--list` | `-l` | List all available dates/events and exit | - |
-| `--mode event\|day` | `-m` | Composition mode (see below) | `event` |
-| `--event NAME` | `-e` | Process a single event folder by name | - |
-| `--date YYYY-MM-DD` | `-d` | Process all events for a date | - |
-| `--all` | `-a` | Process everything available | - |
-| `--force` | `-f` | Re-process even if already tracked as completed | - |
-| `--source NAME` | `-s` | Which clip folder to use | `SavedClips` |
-| `--input PATH` | `-i` | Root TeslaCam directory | auto (script location) |
-| `--output PATH` | `-o` | Base output directory | `{input}/ComposedVideos` |
-| `--gpu` | - | GPU encoding (NVENC on Win, VideoToolbox on Mac) | CPU |
-| `--fps N\|auto` | - | Target frame rate (see below) | `36` |
-| `--crf N` | - | Quality level (see table below) | `18` |
-| `--preset NAME` | - | CPU encoding speed (ignored with --gpu) | `slow` |
-| `--dry-run` | - | Preview without encoding | - |
+| Option              | Short | Description                                      | Default                  |
+| ------------------- | ----- | ------------------------------------------------ | ------------------------ |
+| `--list`            | `-l`  | List all available dates/events and exit         | -                        |
+| `--mode event\|day` | `-m`  | Composition mode (see below)                     | `event`                  |
+| `--event NAME`      | `-e`  | Process a single event folder by name            | -                        |
+| `--date YYYY-MM-DD` | `-d`  | Process all events for a date                    | -                        |
+| `--all`             | `-a`  | Process everything available                     | -                        |
+| `--force`           | `-f`  | Re-process even if already tracked as completed  | -                        |
+| `--source NAME`     | `-s`  | Which clip folder to use                         | `SavedClips`             |
+| `--input PATH`      | `-i`  | Root TeslaCam directory                          | auto (script location)   |
+| `--output PATH`     | `-o`  | Base output directory                            | `{input}/ComposedVideos` |
+| `--gpu`             | -     | GPU encoding (NVENC on Win, VideoToolbox on Mac) | CPU                      |
+| `--fps N\|auto`     | -     | Target frame rate (see below)                    | `36`                     |
+| `--crf N`           | -     | Quality level (see table below)                  | `18`                     |
+| `--preset NAME`     | -     | CPU encoding speed (ignored with --gpu)          | `slow`                   |
+| `--dry-run`         | -     | Preview without encoding                         | -                        |
 
 ---
 
 ### Composition Modes
 
-| Mode | What it produces | Best for |
-|------|-----------------|----------|
-| `event` | One video per event folder | Reviewing individual incidents |
-| `day` | One merged video per calendar day | Full-day playback |
+| Mode    | What it produces                  | Best for                       |
+| ------- | --------------------------------- | ------------------------------ |
+| `event` | One video per event folder        | Reviewing individual incidents |
+| `day`   | One merged video per calendar day | Full-day playback              |
 
 Both modes organise output under:
+
 ```
 ComposedVideos/{source}/{YYYY-MM-DD}/Tesla_Dashcam_{label}.mp4
 ```
@@ -178,23 +210,23 @@ ComposedVideos/{source}/{YYYY-MM-DD}/Tesla_Dashcam_{label}.mp4
 
 ### Source Folders
 
-| Source | Contents |
-|--------|----------|
-| `SavedClips` (default) | Manually saved events |
-| `SentryClips` | Sentry mode detections |
-| `RecentClips` | Rolling buffer clips |
+| Source                 | Contents               |
+| ---------------------- | ---------------------- |
+| `SavedClips` (default) | Manually saved events  |
+| `SentryClips`          | Sentry mode detections |
+| `RecentClips`          | Rolling buffer clips   |
 
 ---
 
 ### Quality (CRF / CQ)
 
-| Value | Quality | File Size | Notes |
-|-------|---------|-----------|-------|
-| 0 | Lossless | Enormous | Archival only |
+| Value  | Quality               | File Size | Notes                     |
+| ------ | --------------------- | --------- | ------------------------- |
+| 0      | Lossless              | Enormous  | Archival only             |
 | **18** | **Visually lossless** | **Large** | **Default - recommended** |
-| 23 | Very good | Moderate | Good balance |
-| 28 | Good | Smaller | Save disk space |
-| 35 | Noticeable loss | Small | Preview only |
+| 23     | Very good             | Moderate  | Good balance              |
+| 28     | Good                  | Smaller   | Save disk space           |
+| 35     | Noticeable loss       | Small     | Preview only              |
 
 > The default is **18** (visually lossless). Use `--crf 23` or higher if disk space is a concern.
 
@@ -204,24 +236,24 @@ ComposedVideos/{source}/{YYYY-MM-DD}/Tesla_Dashcam_{label}.mp4
 
 Applies only when `--gpu` is not used.
 
-| Preset | Speed | Compression |
-|--------|-------|-------------|
-| `ultrafast` | Fastest | Worst (largest files) |
-| `fast` | Fast | Reasonable |
-| **`slow`** | **Balanced** | **Good** - **default** |
-| `veryslow` | Slowest | Best per MB |
+| Preset      | Speed        | Compression            |
+| ----------- | ------------ | ---------------------- |
+| `ultrafast` | Fastest      | Worst (largest files)  |
+| `fast`      | Fast         | Reasonable             |
+| **`slow`**  | **Balanced** | **Good** - **default** |
+| `veryslow`  | Slowest      | Best per MB            |
 
 ---
 
 ### Frame Rate (--fps)
 
-| Value | Description |
-|-------|-------------|
-| **`36`** | **Default** - preserves full smoothness from Tesla's 36fps clips |
-| `auto` | Detect max fps from front camera clips and round to nearest common rate (36/30/24) |
-| `24` | Classic cinema rate; smaller files, drops frames from 36fps source clips |
-| `30` | Standard video rate; good compromise |
-| Any integer 1-120 | Custom rate |
+| Value             | Description                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| **`36`**          | **Default** - preserves full smoothness from Tesla's 36fps clips                   |
+| `auto`            | Detect max fps from front camera clips and round to nearest common rate (36/30/24) |
+| `24`              | Classic cinema rate; smaller files, drops frames from 36fps source clips           |
+| `30`              | Standard video rate; good compromise                                               |
+| Any integer 1-120 | Custom rate                                                                        |
 
 ```powershell
 # Default 36fps (no flag needed)
@@ -243,6 +275,7 @@ python tesla_dashcam_composer.py --all --gpu --fps 24
 The script auto-detects the appropriate GPU encoder for your platform:
 
 **Windows - NVIDIA NVENC** (`hevc_nvenc`):
+
 - Quality-based VBR (`-rc vbr -cq N`)
 - Preset `p7` (best quality NVENC preset)
 - Max bitrate 200 Mbps (appropriate for the ultrawide canvas)
@@ -250,6 +283,7 @@ The script auto-detects the appropriate GPU encoder for your platform:
 - Recommended for RTX 4070 and similar GPUs
 
 **macOS - Apple VideoToolbox** (`hevc_videotoolbox`):
+
 - Quality-based encoding (`-q:v`)
 - CRF/CQ value mapped to VideoToolbox quality scale automatically
 - `hvc1` tag for Apple ecosystem compatibility
@@ -295,6 +329,7 @@ After each session, the script automatically generates a **Markdown processing r
 - **Input/output video specs** - camera resolutions, codec details
 
 Reports are saved to:
+
 - `ComposedVideos/processing_report.md` - latest session (overwritten each run)
 - `ComposedVideos/reports/report_{timestamp}.md` - permanent per-session archive
 
@@ -385,19 +420,19 @@ ComposedVideos/
 
 ### Video Specs
 
-| Property   | Value                                        |
-|------------|----------------------------------------------|
-| Resolution | 5792 x 2814 px  (~2:1 ultrawide)             |
-| Front cell | 2896 x 1876 px  (native, 2x dominant size)   |
-| Side cells | 1448 x 938 px   (native resolution)           |
-| Back cell  | 1448 x 938 px   (centered in 2896x938 area)  |
-| Metadata   | 2896 x 938 px   (bottom-left panel)           |
-| Frame Rate | 36 fps (default; configurable via --fps)    |
-| Video (CPU)| H.264 libx264, CRF 18, preset slow            |
-| Video (Win GPU)| HEVC hevc_nvenc, CQ 18, VBR, p7, hvc1    |
-| Video (Mac GPU)| HEVC hevc_videotoolbox, quality-based, hvc1 |
-| Audio      | AAC 192 kbps stereo  (front camera)           |
-| Container  | MP4, fast-start                               |
+| Property        | Value                                       |
+| --------------- | ------------------------------------------- |
+| Resolution      | 5792 x 2814 px (~2:1 ultrawide)             |
+| Front cell      | 2896 x 1876 px (native, 2x dominant size)   |
+| Side cells      | 1448 x 938 px (native resolution)           |
+| Back cell       | 1448 x 938 px (centered in 2896x938 area)   |
+| Metadata        | 2896 x 938 px (bottom-left panel)           |
+| Frame Rate      | 36 fps (default; configurable via --fps)    |
+| Video (CPU)     | H.264 libx264, CRF 18, preset slow          |
+| Video (Win GPU) | HEVC hevc_nvenc, CQ 18, VBR, p7, hvc1       |
+| Video (Mac GPU) | HEVC hevc_videotoolbox, quality-based, hvc1 |
+| Audio           | AAC 192 kbps stereo (front camera)          |
+| Container       | MP4, fast-start                             |
 
 ---
 
@@ -408,18 +443,18 @@ The ~2:1 ultrawide canvas (5792x2814) is lighter than the old 5.8K square layout
 ### CPU (libx264 slow, CRF 18)
 
 | Footage Duration | Approx. Encode Time |
-|-----------------|---------------------|
-| 1 min           | ~2-3 min            |
-| 10 min          | ~20-30 min          |
-| 60 min          | ~2-3 hours          |
+| ---------------- | ------------------- |
+| 1 min            | ~2-3 min            |
+| 10 min           | ~20-30 min          |
+| 60 min           | ~2-3 hours          |
 
 ### GPU (hevc_nvenc p7 / hevc_videotoolbox, CQ 18)
 
 | Footage Duration | Approx. Encode Time |
-|-----------------|---------------------|
-| 1 min           | ~15-30 sec          |
-| 10 min          | ~2-5 min            |
-| 60 min          | ~15-30 min          |
+| ---------------- | ------------------- |
+| 1 min            | ~15-30 sec          |
+| 10 min           | ~2-5 min            |
+| 60 min           | ~15-30 min          |
 
 > GPU encoding is 5-8x faster than CPU. Use `--gpu` whenever possible.
 > Performance may vary between NVENC (Windows) and VideoToolbox (macOS).
@@ -431,12 +466,15 @@ The ~2:1 ultrawide canvas (5792x2814) is lighter than the old 5.8K square layout
 ### "Python was not found"
 
 **Windows:** Use full path, or disable Windows Store Python stub:
+
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" tesla_dashcam_composer.py --list
 ```
+
 Or **Settings -> Apps -> Advanced app settings -> App execution aliases** -> turn off python.exe.
 
 **macOS:** Use `python3` instead of `python`:
+
 ```bash
 python3 tesla_dashcam_composer.py --list
 ```
@@ -444,12 +482,14 @@ python3 tesla_dashcam_composer.py --list
 ### "ffmpeg not found"
 
 **Windows:** Restart your terminal after installing. Or refresh PATH:
+
 ```powershell
 $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" +
             [System.Environment]::GetEnvironmentVariable("Path","User")
 ```
 
 **macOS:** Install via Homebrew:
+
 ```bash
 brew install ffmpeg
 ```
@@ -457,17 +497,21 @@ brew install ffmpeg
 ### "hevc_nvenc not found" / GPU fallback (Windows)
 
 Your FFmpeg build may not include NVENC. Use the full version from Gyan.dev:
+
 ```powershell
 winget install Gyan.FFmpeg
 ```
+
 Also ensure NVIDIA drivers are up to date.
 
 ### "hevc_videotoolbox not found" / GPU fallback (macOS)
 
 Ensure you have Apple Silicon (M1/M2/M3) and a recent FFmpeg build:
+
 ```bash
 brew upgrade ffmpeg
 ```
+
 VideoToolbox is not available on Intel Macs.
 
 ### Video plays in slow motion
@@ -477,6 +521,7 @@ This was fixed in the current version by normalizing all camera streams to a con
 ### "No complete clip sets found. Skipping."
 
 An event folder is missing one or more camera files. Causes:
+
 - USB drive removed during recording
 - Camera obstructed or malfunctioning
 - Files manually deleted
@@ -486,6 +531,7 @@ The tool requires all 6 cameras to be present for each clip group.
 ### "Nothing to process (all tasks already completed)"
 
 All events have been previously processed and are tracked in the database. To re-process:
+
 ```powershell
 python tesla_dashcam_composer.py --all --gpu --force
 ```
@@ -493,6 +539,7 @@ python tesla_dashcam_composer.py --all --gpu --force
 ### Files are very large
 
 Use a higher CRF value:
+
 ```powershell
 python tesla_dashcam_composer.py --all --gpu --crf 23
 ```
@@ -500,10 +547,13 @@ python tesla_dashcam_composer.py --all --gpu --crf 23
 ### Encoding is very slow (no GPU)
 
 Switch to GPU:
+
 ```powershell
 python tesla_dashcam_composer.py --all --gpu
 ```
+
 Or use a faster CPU preset:
+
 ```powershell
 python tesla_dashcam_composer.py --all --preset ultrafast --crf 23
 ```
@@ -511,6 +561,7 @@ python tesla_dashcam_composer.py --all --preset ultrafast --crf 23
 ### Out of disk space
 
 Output to a different drive, or increase CRF:
+
 ```powershell
 python tesla_dashcam_composer.py --all --gpu --crf 28 --output "C:\Videos\Tesla"
 ```
