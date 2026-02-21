@@ -28,7 +28,8 @@ NATIVE RESOLUTION - no downscaling, no quality loss:
     Back centered below front. Metadata split into two bottom panels.
     All cameras shown at their native resolution - zero quality loss.
 
-FPS: normalized to 23.976 fps (24000/1001) for proper playback.
+FPS: 36 fps by default (matches Tesla's high-light recording rate).
+     Use --fps 24, --fps 30, or --fps auto (detect from source clips).
 
 GPU: use --gpu for NVIDIA HEVC encoding (hevc_nvenc, supports >4K).
 
@@ -123,8 +124,10 @@ OUTPUT_HEIGHT = FRONT_H + SIDE_H             # 2814
 GRID_COLOR     = 'gray@0.7'
 GRID_THICKNESS = 4
 
-# Frame rate normalization (Tesla cameras: 23.976 or 24 fps)
-TARGET_FPS = '24000/1001'   # 23.976 fps
+# Frame rate -- default 36 fps (Tesla cameras record at 24 or 36 fps
+# depending on lighting conditions; 36 is the max and most common in
+# good conditions).  Overridable via --fps CLI argument.
+DEFAULT_FPS = 36
 
 # --- Source Folders --------------------------------------------------------
 
@@ -188,6 +191,58 @@ def format_reason(reason_str):
     if reason_str in mapping:
         return mapping[reason_str]
     return reason_str.replace('_', ' ').title() if reason_str else ''
+
+
+def detect_fps(clip_sets, ffmpeg_hint_path=None):
+    """
+    Detect the best output FPS by probing front camera clips.
+    Samples up to 10 clips, finds the maximum real FPS, and rounds
+    to the nearest common rate (24, 30, 36).
+    Returns int fps value.
+    """
+    ffprobe = shutil.which('ffprobe')
+    if not ffprobe and ffmpeg_hint_path:
+        # ffprobe is usually next to ffmpeg
+        candidate = ffmpeg_hint_path.replace('ffmpeg', 'ffprobe')
+        if os.path.isfile(candidate):
+            ffprobe = candidate
+    if not ffprobe:
+        print('  WARNING: ffprobe not found, using default FPS.')
+        return DEFAULT_FPS
+
+    max_fps = 0.0
+    # Sample up to 10 evenly-spaced front clips
+    step = max(1, len(clip_sets) // 10)
+    samples = clip_sets[::step][:10]
+    for ts, folder in samples:
+        clip_path = os.path.join(folder, f'{ts}-front.mp4')
+        if not os.path.isfile(clip_path):
+            continue
+        try:
+            out = subprocess.check_output([
+                ffprobe, '-v', 'quiet', '-select_streams', 'v:0',
+                '-show_entries', 'stream=nb_frames,duration',
+                '-print_format', 'csv=p=0', clip_path,
+            ], text=True, timeout=10)
+            parts = out.strip().split(',')
+            if len(parts) >= 2:
+                nb = float(parts[0])
+                dur = float(parts[1])
+                if dur > 0.5:
+                    fps = nb / dur
+                    if fps > max_fps and fps < 120:
+                        max_fps = fps
+        except Exception:
+            continue
+
+    if max_fps < 20:
+        return DEFAULT_FPS
+
+    # Round to nearest common Tesla FPS
+    for target in [36, 30, 24]:
+        if max_fps >= target - 1:
+            return target
+    return DEFAULT_FPS
 
 
 def escape_drawtext(s):
@@ -271,7 +326,8 @@ def create_concat_files(clip_sets, temp_dir):
 
 # --- Filter Complex Builder ------------------------------------------------
 
-def build_filter_complex(label_str, event_info=None, clip_count=0):
+def build_filter_complex(label_str, event_info=None, clip_count=0,
+                         target_fps=DEFAULT_FPS):
     """
     Build the ffmpeg -filter_complex string.
 
@@ -298,7 +354,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
                          left_pillar, right_pillar
     Generated streams: meta_left, meta_right (color source + drawtext)
 
-    All streams normalized to 23.976 fps before compositing.
+    All streams normalized to target_fps before compositing.
 
     xstack tiling (8 inputs, perfect coverage):
       lr(1448x938)      at (0, 0)
@@ -345,13 +401,15 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
         ':box=1:boxcolor=black@0.6:boxborderw=14'
     )
 
+    fps_str = str(target_fps)
+
     parts = []
 
     line_gap = meta_font + 18   # vertical spacing between metadata lines
 
     # -- Left metadata panel: EVENT INFO (generated from color source) ----
     meta_l = (
-        f'color=black:s={SIDE_W}x{SIDE_H}:r={TARGET_FPS},'
+        f'color=black:s={SIDE_W}x{SIDE_H}:r={fps_str},'
         f'format=yuv420p,'
         f'drawtext=text=\'EVENT INFO\':fontsize={meta_title_font}:{txt_title}'
         f':x=(w-tw)/2:y=30'
@@ -394,7 +452,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
 
     # -- Right metadata panel: LOCATION (generated from color source) -----
     meta_r = (
-        f'color=black:s={SIDE_W}x{SIDE_H}:r={TARGET_FPS},'
+        f'color=black:s={SIDE_W}x{SIDE_H}:r={fps_str},'
         f'format=yuv420p,'
         f'drawtext=text=\'LOCATION\':fontsize={meta_title_font}:{txt_title}'
         f':x=(w-tw)/2:y=30'
@@ -434,7 +492,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
     # -- Front (input 0) -> 2896x1876 native (centered) ------------------
     parts.append(
         f'[0:v]setpts=PTS-STARTPTS,'
-        f'fps={TARGET_FPS},'
+        f'fps={fps_str},'
         f'scale={FRONT_W}:{FRONT_H}:force_original_aspect_ratio=decrease,'
         f'pad={FRONT_W}:{FRONT_H}:(ow-iw)/2:(oh-ih)/2:black,'
         f'drawtext=text=\'FRONT\':fontsize={front_font}:{txt}:x=(w-tw)/2:y=22'
@@ -444,7 +502,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
     # -- Back (input 1) -> 1448x938 native, padded to 2896x938 (centered) -
     parts.append(
         f'[1:v]setpts=PTS-STARTPTS,'
-        f'fps={TARGET_FPS},'
+        f'fps={fps_str},'
         f'scale={SIDE_W}:{SIDE_H}:force_original_aspect_ratio=decrease,'
         f'pad={SIDE_W}:{SIDE_H}:(ow-iw)/2:(oh-ih)/2:black,'
         f'pad={FRONT_W}:{SIDE_H}:({FRONT_W}-{SIDE_W})/2:0:black,'
@@ -455,7 +513,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
     # -- Left Repeater (input 2) -> 1448x938 native ----------------------
     parts.append(
         f'[2:v]setpts=PTS-STARTPTS,'
-        f'fps={TARGET_FPS},'
+        f'fps={fps_str},'
         f'scale={SIDE_W}:{SIDE_H}:force_original_aspect_ratio=decrease,'
         f'pad={SIDE_W}:{SIDE_H}:(ow-iw)/2:(oh-ih)/2:black,'
         f'drawtext=text=\'LEFT REPEATER\':fontsize={side_font}:{txt}:x=(w-tw)/2:y=14'
@@ -465,7 +523,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
     # -- Right Repeater (input 3) -> 1448x938 native ---------------------
     parts.append(
         f'[3:v]setpts=PTS-STARTPTS,'
-        f'fps={TARGET_FPS},'
+        f'fps={fps_str},'
         f'scale={SIDE_W}:{SIDE_H}:force_original_aspect_ratio=decrease,'
         f'pad={SIDE_W}:{SIDE_H}:(ow-iw)/2:(oh-ih)/2:black,'
         f'drawtext=text=\'RIGHT REPEATER\':fontsize={side_font}:{txt}:x=(w-tw)/2:y=14'
@@ -475,7 +533,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
     # -- Left Pillar (input 4) -> 1448x938 native ------------------------
     parts.append(
         f'[4:v]setpts=PTS-STARTPTS,'
-        f'fps={TARGET_FPS},'
+        f'fps={fps_str},'
         f'scale={SIDE_W}:{SIDE_H}:force_original_aspect_ratio=decrease,'
         f'pad={SIDE_W}:{SIDE_H}:(ow-iw)/2:(oh-ih)/2:black,'
         f'drawtext=text=\'LEFT PILLAR\':fontsize={side_font}:{txt}:x=(w-tw)/2:y=14'
@@ -485,7 +543,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
     # -- Right Pillar (input 5) -> 1448x938 native -----------------------
     parts.append(
         f'[5:v]setpts=PTS-STARTPTS,'
-        f'fps={TARGET_FPS},'
+        f'fps={fps_str},'
         f'scale={SIDE_W}:{SIDE_H}:force_original_aspect_ratio=decrease,'
         f'pad={SIDE_W}:{SIDE_H}:(ow-iw)/2:(oh-ih)/2:black,'
         f'drawtext=text=\'RIGHT PILLAR\':fontsize={side_font}:{txt}:x=(w-tw)/2:y=14'
@@ -542,7 +600,7 @@ def build_filter_complex(label_str, event_info=None, clip_count=0):
 # --- FFmpeg Command Builder ------------------------------------------------
 
 def build_ffmpeg_cmd(ffmpeg_path, concat_files, filter_complex,
-                     output_file, crf, preset, use_gpu):
+                     output_file, crf, preset, use_gpu, target_fps=DEFAULT_FPS):
     """Assemble the complete ffmpeg command."""
     cmd = [ffmpeg_path, '-y', '-hide_banner']
 
@@ -581,7 +639,7 @@ def build_ffmpeg_cmd(ffmpeg_path, concat_files, filter_complex,
         ])
 
     cmd.extend([
-        '-r', '24000/1001',           # 23.976 fps output (normalized in filter)
+        '-r', str(target_fps),        # output fps (normalized in filter)
         '-c:a', 'aac',
         '-b:a', '192k',
         '-ac',  '2',
@@ -619,7 +677,8 @@ def run_ffmpeg(cmd, label=''):
 # --- Processing Functions --------------------------------------------------
 
 def _do_encode(label, clip_sets, event_info, output_dir,
-               ffmpeg_path, crf, preset, use_gpu, dry_run):
+               ffmpeg_path, crf, preset, use_gpu, dry_run,
+               target_fps=DEFAULT_FPS):
     """
     Core encode step shared by process_event and process_day.
     Returns output file path on success, None on failure.
@@ -633,15 +692,17 @@ def _do_encode(label, clip_sets, event_info, output_dir,
 
     with tempfile.TemporaryDirectory(prefix='tesla_cam_') as temp_dir:
         concat_files   = create_concat_files(clip_sets, temp_dir)
-        filter_complex = build_filter_complex(label, event_info, len(clip_sets))
+        filter_complex = build_filter_complex(label, event_info, len(clip_sets),
+                                                 target_fps=target_fps)
         cmd            = build_ffmpeg_cmd(
             ffmpeg_path, concat_files, filter_complex,
-            output_file, crf, preset, use_gpu,
+            output_file, crf, preset, use_gpu, target_fps=target_fps,
         )
 
         enc_tag = 'NVENC/GPU' if use_gpu else f'libx264 preset={preset}'
         print(f'  Output  : {output_file}')
         print(f'  Encoder : {enc_tag}  CRF/CQ={crf}')
+        print(f'  FPS     : {target_fps}')
         print(f'  Canvas  : {OUTPUT_WIDTH} x {OUTPUT_HEIGHT}  (~2:1 ultrawide)')
 
         returncode, stderr = run_ffmpeg(cmd, label=label)
@@ -665,7 +726,8 @@ def _do_encode(label, clip_sets, event_info, output_dir,
 
 
 def process_event(event_name, event_folder, output_dir,
-                  ffmpeg_path, crf, preset, use_gpu, dry_run=False):
+                  ffmpeg_path, crf, preset, use_gpu, dry_run=False,
+                  target_fps=DEFAULT_FPS):
     """Process a single event folder -> one composite video."""
     print(f'\n{"=" * 72}')
     print(f'  EVENT : {event_name}')
@@ -691,11 +753,13 @@ def process_event(event_name, event_folder, output_dir,
             print(f'  Location: {loc}')
 
     return _do_encode(event_name, clip_sets, event_info, output_dir,
-                      ffmpeg_path, crf, preset, use_gpu, dry_run)
+                      ffmpeg_path, crf, preset, use_gpu, dry_run,
+                      target_fps=target_fps)
 
 
 def process_day(date_str, event_dict, output_dir,
-                ffmpeg_path, crf, preset, use_gpu, dry_run=False):
+                ffmpeg_path, crf, preset, use_gpu, dry_run=False,
+                target_fps=DEFAULT_FPS):
     """Merge all event folders for a date -> one composite video."""
     print(f'\n{"=" * 72}')
     print(f'  DAY   : {date_str}  ({len(event_dict)} event(s))')
@@ -714,7 +778,8 @@ def process_day(date_str, event_dict, output_dir,
     print(f'  Range  : {all_clip_sets[0][0]}  ->  {all_clip_sets[-1][0]}')
 
     return _do_encode(date_str, all_clip_sets, event_info, output_dir,
-                      ffmpeg_path, crf, preset, use_gpu, dry_run)
+                      ffmpeg_path, crf, preset, use_gpu, dry_run,
+                      target_fps=target_fps)
 
 
 # --- Main ------------------------------------------------------------------
@@ -727,7 +792,7 @@ def main():
 Canvas: 5792 x 2814 px  (~2:1 ultrawide)
 Front centered at native 2896x1876. Side cameras at native 1448x938.
 Camera layout maps to real car positions. Metadata in bottom corners.
-FPS: 23.976 (normalized from all cameras).
+FPS: 36 (default). Use --fps 24|30|36 or --fps auto.
 
 MODES:
   event  (default)  - one video per event folder
@@ -776,6 +841,9 @@ EXAMPLES:
         choices=['ultrafast','superfast','veryfast','faster','fast',
                  'medium','slow','slower','veryslow'],
         help='libx264 speed preset (default: slow). Ignored when --gpu is used.')
+    parser.add_argument('--fps', default='36',
+        help='Output FPS: 24, 30, 36 (default), or "auto" to detect '
+             'from source front camera clips')
     parser.add_argument('--gpu', action='store_true',
         help='Use NVIDIA GPU (hevc_nvenc) for encoding - faster, supports >4K')
     parser.add_argument('--dry-run', action='store_true',
@@ -895,9 +963,32 @@ EXAMPLES:
             print(f'  {out}')
         return
 
+    # -- Resolve FPS --
+    fps_arg = args.fps.strip().lower()
+    if fps_arg == 'auto':
+        # Detect from source clips of the first task
+        print('\nDetecting FPS from source clips ...')
+        if args.mode == 'event':
+            detect_folders = [tasks[0][1]]  # first event folder
+        else:
+            detect_folders = list(tasks[0][1].values())[:3]  # first day's folders
+        detect_clips = get_complete_clip_sets(detect_folders)
+        target_fps = detect_fps(detect_clips, ffmpeg_hint_path=ffmpeg_path)
+        print(f'  Auto-detected: {target_fps} fps')
+    else:
+        try:
+            target_fps = int(fps_arg)
+            if target_fps < 1 or target_fps > 120:
+                raise ValueError
+        except ValueError:
+            print(f'ERROR: Invalid --fps value "{args.fps}". '
+                  f'Use a number (e.g. 24, 30, 36) or "auto".')
+            sys.exit(1)
+
     # -- Process --
     enc_label = ('NVENC/GPU' if use_gpu else f'libx264 preset={args.preset}')
     print(f'\nEncoder : {enc_label}  CRF/CQ={args.crf}')
+    print(f'FPS     : {target_fps}')
     print(f'Mode    : {args.mode}')
     print(f'Canvas  : {OUTPUT_WIDTH} x {OUTPUT_HEIGHT}  (~2:1 ultrawide)')
     print(f'Tasks   : {len(tasks)}')
@@ -908,13 +999,13 @@ EXAMPLES:
         for ev_name, ev_path, out_dir in tasks:
             r = process_event(ev_name, ev_path, out_dir,
                               ffmpeg_path, args.crf, args.preset, use_gpu,
-                              dry_run=False)
+                              dry_run=False, target_fps=target_fps)
             results.append((ev_name, r))
     else:
         for date_str, ev_dict, out_dir in tasks:
             r = process_day(date_str, ev_dict, out_dir,
                             ffmpeg_path, args.crf, args.preset, use_gpu,
-                            dry_run=False)
+                            dry_run=False, target_fps=target_fps)
             results.append((date_str, r))
 
     # -- Summary --

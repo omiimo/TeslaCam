@@ -39,7 +39,7 @@ Your Tesla saves dashcam footage as separate video files per camera per minute. 
 - **Location panel** (bottom-right) shows street, city, GPS coordinates
 - **All cameras at native resolution** - zero quality loss
 - **Audio** from front camera (the only camera with a microphone)
-- **23.976 fps** (normalized from all cameras for proper playback speed)
+- **36 fps** (default, configurable via `--fps`; normalized for proper playback speed)
 
 ---
 
@@ -135,6 +135,7 @@ python tesla_dashcam_composer.py [OPTIONS]
 | `--input PATH` | `-i` | Root TeslaCam directory | `D:\TESLADRIVE\TeslaCam` |
 | `--output PATH` | `-o` | Base output directory | `D:\TESLADRIVE\TeslaCam\ComposedVideos` |
 | `--gpu` | - | Use NVIDIA GPU (hevc_nvenc) encoding | CPU |
+| `--fps N\|auto` | - | Target frame rate (see below) | `36` |
 | `--crf N` | - | Quality level (see table below) | `18` |
 | `--preset NAME` | - | CPU encoding speed (ignored with --gpu) | `slow` |
 | `--dry-run` | - | Preview without encoding | - |
@@ -189,6 +190,31 @@ Applies only when `--gpu` is not used.
 | `fast` | Fast | Reasonable |
 | **`slow`** | **Balanced** | **Good** - **default** |
 | `veryslow` | Slowest | Best per MB |
+
+---
+
+### Frame Rate (--fps)
+
+| Value | Description |
+|-------|-------------|
+| **`36`** | **Default** - preserves full smoothness from Tesla's 36fps clips |
+| `auto` | Detect max fps from front camera clips and round to nearest common rate (36/30/24) |
+| `24` | Classic cinema rate; smaller files, drops frames from 36fps source clips |
+| `30` | Standard video rate; good compromise |
+| Any integer 1-120 | Custom rate |
+
+```powershell
+# Default 36fps (no flag needed)
+python tesla_dashcam_composer.py --all --gpu
+
+# Auto-detect from source clips
+python tesla_dashcam_composer.py --all --gpu --fps auto
+
+# Explicit 24fps for smaller files
+python tesla_dashcam_composer.py --all --gpu --fps 24
+```
+
+> **Note**: Tesla cameras switch between 24 fps and 36 fps depending on driving conditions. Using 36 fps (default) ensures zero frame loss from the highest-rate clips.
 
 ---
 
@@ -276,7 +302,7 @@ ComposedVideos/
 | Side cells | 1448 x 938 px   (native resolution)           |
 | Back cell  | 1448 x 938 px   (centered in 2896x938 area)  |
 | Metadata   | 2896 x 938 px   (bottom-left panel)           |
-| Frame Rate | 23.976 fps (24000/1001)                       |
+| Frame Rate | 36 fps (default; configurable via --fps)    |
 | Video (CPU)| H.264 libx264, CRF 18, preset slow            |
 | Video (GPU)| HEVC hevc_nvenc, CQ 18, VBR, p7, hvc1        |
 | Audio      | AAC 192 kbps stereo  (front camera)           |
@@ -336,7 +362,7 @@ Also ensure NVIDIA drivers are up to date.
 
 ### Video plays in slow motion
 
-This was fixed in the current version by normalizing all camera streams to 23.976 fps before compositing. If you still experience this, ensure you're running the latest version of the script.
+This was fixed in the current version by normalizing all camera streams to a consistent fps before compositing. The default is 36 fps. If you still experience this, ensure you're running the latest version of the script.
 
 ### "No complete clip sets found. Skipping."
 

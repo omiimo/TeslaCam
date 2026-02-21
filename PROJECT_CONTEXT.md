@@ -14,7 +14,7 @@ Script location: `D:\TESLADRIVE\TeslaCam\tesla_dashcam_composer.py`
 - **Zero quality loss** - output at native camera resolution, no downscaling
 - **Front-dominant layout** - front camera at 2x size (4x pixel area), centered in car-mapped grid
 - **Car-mapped positioning** - cameras arranged to match real Tesla camera positions
-- **Proper FPS** - all cameras normalized to 23.976 fps (24000/1001) for correct playback
+- **Configurable FPS** - default 36 fps; supports `--fps auto` (detect from clips) or explicit value
 - **GPU acceleration** - NVIDIA hevc_nvenc (RTX 4070) via `--gpu`; HEVC needed for >4K canvas
 - **Flexible modes** - per-event video OR per-day merged video
 - **Organised output** - sub-folder hierarchy by source and date
@@ -58,17 +58,19 @@ D:\TESLADRIVE\TeslaCam\
 
 | Camera           | Position              | Native Resolution | FPS                 |
 |------------------|-----------------------|-------------------|---------------------|
-| `front`          | Front bumper, center  | 2896 x 1876       | 23.976 (24000/1001) |
-| `back`           | Rear license plate    | 1448 x 938        | 24                  |
-| `left_repeater`  | Left fender mirror    | 1448 x 938        | 23.976              |
-| `right_repeater` | Right fender mirror   | 1448 x 938        | 23.976              |
-| `left_pillar`    | Left B-pillar         | 1448 x 938        | 23.976              |
-| `right_pillar`   | Right B-pillar        | 1448 x 938        | 24                  |
+| `front`          | Front bumper, center  | 2896 x 1876       | 24-36 fps (varies)  |
+| `back`           | Rear license plate    | 1448 x 938        | 24-36 fps (varies)  |
+| `left_repeater`  | Left fender mirror    | 1448 x 938        | 24-36 fps (varies)  |
+| `right_repeater` | Right fender mirror   | 1448 x 938        | 24-36 fps (varies)  |
+| `left_pillar`    | Left B-pillar         | 1448 x 938        | 24-36 fps (varies)  |
+| `right_pillar`   | Right B-pillar        | 1448 x 938        | 24-36 fps (varies)  |
 
 - Front camera is exactly 2x the resolution of all other cameras (4x pixel area)
 - All cameras record H.264 codec
 - Clips are approximately 60 seconds each
-- Output is normalized to 23.976 fps (24000/1001) for correct playback
+- Tesla cameras switch between 24 fps and 36 fps depending on conditions (~82% at 24fps, ~16% at 36fps)
+- All 6 cameras share the same framerate at any given time
+- Output default is 36 fps to preserve full smoothness from 36fps clips; configurable via `--fps`
 
 ### event.json Format
 
@@ -161,7 +163,7 @@ ComposedVideos/{source}/{YYYY-MM-DD}/Tesla_Dashcam_{YYYY-MM-DD}.mp4
 3. **Concat files** - one ffmpeg concat-demuxer `.txt` per camera
 4. **Filter complex** - build ffmpeg filter graph:
    - `setpts=PTS-STARTPTS` - reset timestamps after concat
-   - `fps=24000/1001` - normalize all cameras to 23.976 fps (prevents playback issues)
+   - `fps=N` - normalize all cameras to target fps (default 36; prevents playback issues)
    - `scale` - fit to cell dimensions with `force_original_aspect_ratio=decrease`
    - `pad` - exact cell size, letterbox/pillarbox with black
    - Front camera: native 2896x1876 (no extra padding)
@@ -193,7 +195,7 @@ meta_r(1448x938)  at (4344, 1876)     <- location panel
 
 - **Car-mapped layout**: Cameras arranged to match their physical position on the Tesla. Left cameras on the left, right cameras on the right, front centered, back below. Makes the composite intuitive to read.
 - **Dual metadata panels**: Event info (left) and location (right) are generated as `color=black` source streams with `drawtext` overlays, using `xstack shortest=1` to stop when video inputs end.
-- **FPS normalization**: All 6 cameras are normalized to 23.976 fps via the `fps` filter BEFORE xstack. This prevents the broken framerate issue (137+ fps) that occurs when combining streams with different framerates via `fps_mode passthrough`.
+- **FPS normalization**: All 6 cameras are normalized to the target fps (default 36) via the `fps` filter BEFORE xstack. This prevents the broken framerate issue (137+ fps) that occurs when combining streams with different framerates via `fps_mode passthrough`. The `--fps auto` option probes front camera clips to detect the max source framerate and rounds to the nearest common rate (36/30/24).
 - **HEVC encoding (GPU)**: h264_nvenc has a 4096px max width limit on NVIDIA GPUs. hevc_nvenc supports up to 8192px, needed for the 5792px canvas. HEVC also provides better compression at the same quality.
 - **~2:1 ultrawide aspect ratio** (5792:2814 = ~2.058:1): Cinematic format that accommodates the front camera's dominant position naturally. Works well on modern widescreen displays.
 - **No downscaling**: All cameras rendered at native pixel dimensions. Canvas is computed to fit them exactly.
@@ -222,7 +224,7 @@ Python path: `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`
 | Back cell        | 1448 x 938 px centered in 2896x938 area   |
 | Event Info panel | 1448 x 938 px   (bottom-left, generated)   |
 | Location panel   | 1448 x 938 px   (bottom-right, generated)  |
-| Frame Rate       | 23.976 fps (24000/1001)                  |
+| Frame Rate       | 36 fps (default; configurable via --fps) |
 | Video Codec (CPU)| H.264 libx264, CRF 18, preset slow      |
 | Video Codec (GPU)| HEVC hevc_nvenc, CQ 18, VBR p7, hvc1    |
 | Audio            | AAC 192 kbps stereo (from front camera)  |
