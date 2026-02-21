@@ -186,6 +186,7 @@ def find_ffmpeg():
         candidates = [
             '/opt/homebrew/bin/ffmpeg',
             '/usr/local/bin/ffmpeg',
+            os.path.expanduser('~/bin/ffmpeg'),
         ]
     else:
         candidates = [
@@ -1028,15 +1029,31 @@ def build_ffmpeg_cmd(ffmpeg_path, concat_files, filter_complex,
     if use_gpu:
         if gpu_encoder == 'hevc_videotoolbox':
             # Apple Silicon VideoToolbox (macOS)
-            # Map CRF/CQ scale to VT quality: CQ 0→100, 18→55, 28→30
-            vt_quality = max(1, min(100, 100 - int(crf * 2.8)))
-            cmd.extend([
-                '-c:v', 'hevc_videotoolbox',
-                '-q:v', str(vt_quality),
-                '-profile:v', 'main',
-                '-pix_fmt', 'yuv420p',
-                '-tag:v', 'hvc1',
-            ])
+            # VT quality scale: higher = better.  Map CRF/CQ → VT:
+            #   CRF  0 (lossless intent) → max bitrate approach
+            #   CRF 18 (visually lossless) → q:v 65
+            #   CRF 23 (good) → q:v 55
+            #   CRF 28 (smaller) → q:v 45
+            #   CRF 35+ → q:v 30
+            if crf == 0:
+                # Near-lossless: use very high constant bitrate
+                cmd.extend([
+                    '-c:v', 'hevc_videotoolbox',
+                    '-b:v', '400M',
+                    '-maxrate', '400M',
+                    '-pix_fmt', 'yuv420p',
+                    '-tag:v', 'hvc1',
+                    '-allow_sw', '1',
+                ])
+            else:
+                vt_quality = max(20, min(80, int(80 - (crf - 10) * 2.2)))
+                cmd.extend([
+                    '-c:v', 'hevc_videotoolbox',
+                    '-q:v', str(vt_quality),
+                    '-pix_fmt', 'yuv420p',
+                    '-tag:v', 'hvc1',
+                    '-allow_sw', '1',
+                ])
         else:
             # NVIDIA hevc_nvenc (Windows/Linux)
             cmd.extend([
@@ -1314,25 +1331,8 @@ EXAMPLES:
         print(f'ERROR: Input directory not found: {base_dir}')
         sys.exit(1)
 
-    # -- FFmpeg + GPU encoder detection --
-    ffmpeg_path = find_ffmpeg()
-    print(f'FFmpeg   : {ffmpeg_path}')
+    # -- Scan source (no ffmpeg needed for listing) --
     print(f'Platform : {plat_hint} ({platform.machine()})')
-
-    use_gpu = args.gpu
-    gpu_encoder = None
-    gpu_label   = None
-
-    if use_gpu:
-        gpu_encoder, gpu_label = check_gpu_encoder(ffmpeg_path)
-        if gpu_encoder:
-            print(f'GPU      : {gpu_label} ({gpu_encoder}) - enabled')
-        else:
-            print('WARNING  : No GPU encoder found in this FFmpeg build. '
-                  'Falling back to CPU libx264.')
-            use_gpu = False
-
-    # -- Scan source --
     print(f'Source   : {source_dir}')
     day_groups = scan_source_dir(source_dir)
 
@@ -1362,6 +1362,23 @@ EXAMPLES:
         print(f'\nCanvas: {OUTPUT_WIDTH} x {OUTPUT_HEIGHT}  |  Mode: {args.mode}  '
               f'|  Source: {args.source}')
         return
+
+    # -- FFmpeg + GPU encoder detection (required for encoding) --
+    ffmpeg_path = find_ffmpeg()
+    print(f'FFmpeg   : {ffmpeg_path}')
+
+    use_gpu = args.gpu
+    gpu_encoder = None
+    gpu_label   = None
+
+    if use_gpu:
+        gpu_encoder, gpu_label = check_gpu_encoder(ffmpeg_path)
+        if gpu_encoder:
+            print(f'GPU      : {gpu_label} ({gpu_encoder}) - enabled')
+        else:
+            print('WARNING  : No GPU encoder found in this FFmpeg build. '
+                  'Falling back to CPU libx264.')
+            use_gpu = False
 
     # -- Build task list --
     tasks = []
