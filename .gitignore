@@ -26,3 +26,8 @@
 *.heif
 
 event.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo

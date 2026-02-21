@@ -7,16 +7,19 @@
 
 ## Project Overview
 
-A Python automation tool that combines Tesla's 6 dashcam camera angles into composite videos.
-Script location: `D:\TESLADRIVE\TeslaCam\tesla_dashcam_composer.py`
+A cross-platform Python tool that combines Tesla's 6 dashcam camera angles into composite videos.
+Script location: `tesla_dashcam_composer.py` (inside TeslaCam directory)
 
 **Key design goals (current version):**
+- **Cross-platform** - runs on Windows and macOS (Apple Silicon M-series supported)
 - **Zero quality loss** - output at native camera resolution, no downscaling
 - **Front-dominant layout** - front camera at 2x size (4x pixel area), centered in car-mapped grid
 - **Car-mapped positioning** - cameras arranged to match real Tesla camera positions
 - **Configurable FPS** - default 36 fps; supports `--fps auto` (detect from clips) or explicit value
-- **GPU acceleration** - NVIDIA hevc_nvenc (RTX 4070) via `--gpu`; HEVC needed for >4K canvas
+- **GPU acceleration** - NVIDIA NVENC on Windows, Apple VideoToolbox on macOS, via `--gpu`
 - **Flexible modes** - per-event video OR per-day merged video
+- **Processing tracking** - SQLite DB tracks completed videos; avoids re-processing (survives output deletion)
+- **Auto-generated reports** - Markdown processing reports with system info, timing, and performance stats
 - **Organised output** - sub-folder hierarchy by source and date
 - **Rich overlays** - event metadata from `event.json` displayed in dedicated panel
 
@@ -49,6 +52,10 @@ D:\TESLADRIVE\TeslaCam\
 |   |       +-- Tesla_Dashcam_2026-02-20.mp4            <- day mode
 |   +-- SentryClips/
 |   +-- RecentClips/
+|   +-- processing_history.db                            <- SQLite tracking DB
+|   +-- processing_report.md                             <- latest session report
+|   +-- reports/                                         <- all session reports
+|       +-- report_2026-02-21_17-49-25.md
 +-- tesla_dashcam_composer.py
 +-- PROJECT_CONTEXT.md
 +-- USER_GUIDE.md
@@ -175,8 +182,11 @@ ComposedVideos/{source}/{YYYY-MM-DD}/Tesla_Dashcam_{YYYY-MM-DD}.mp4
    - `drawbox` - grid separator lines
 5. **Encode**:
    - CPU: libx264, CRF 18, preset slow
-   - GPU: hevc_nvenc (HEVC), CQ 18, preset p7, VBR, maxrate 200M
-6. **Output** to organised sub-folder
+   - GPU (Windows): hevc_nvenc (HEVC), CQ 18, preset p7, VBR, maxrate 200M
+   - GPU (macOS): hevc_videotoolbox (HEVC), quality-mapped from CQ, hvc1 tag
+6. **Track** - record success in SQLite tracking DB
+7. **Output** to organised sub-folder
+8. **Report** - generate Markdown processing report with system info and performance
 
 ### xstack Tiling (perfect coverage, no gaps)
 
@@ -196,7 +206,10 @@ meta_r(1448x938)  at (4344, 1876)     <- location panel
 - **Car-mapped layout**: Cameras arranged to match their physical position on the Tesla. Left cameras on the left, right cameras on the right, front centered, back below. Makes the composite intuitive to read.
 - **Dual metadata panels**: Event info (left) and location (right) are generated as `color=black` source streams with `drawtext` overlays, using `xstack shortest=1` to stop when video inputs end.
 - **FPS normalization**: All 6 cameras are normalized to the target fps (default 36) via the `fps` filter BEFORE xstack. This prevents the broken framerate issue (137+ fps) that occurs when combining streams with different framerates via `fps_mode passthrough`. The `--fps auto` option probes front camera clips to detect the max source framerate and rounds to the nearest common rate (36/30/24).
-- **HEVC encoding (GPU)**: h264_nvenc has a 4096px max width limit on NVIDIA GPUs. hevc_nvenc supports up to 8192px, needed for the 5792px canvas. HEVC also provides better compression at the same quality.
+- **HEVC encoding (GPU)**: h264_nvenc has a 4096px max width limit on NVIDIA GPUs. hevc_nvenc supports up to 8192px, needed for the 5792px canvas. On macOS, hevc_videotoolbox provides native Apple Silicon hardware encoding. Both produce HEVC with hvc1 tag for broad compatibility.
+- **Cross-platform support**: Platform detection (`sys.platform`) selects the right font path (`arial.ttf` on Windows, `Helvetica.ttc` on macOS), GPU encoder, FFmpeg search paths, and default directories. Single script works on both platforms.
+- **Processing tracking (SQLite)**: A `processing_history.db` in the output directory records every successful encode. Before processing, the DB is checked to skip already-completed videos. `--force` overrides this. Tracking is independent of output file existence - users can delete composed videos (e.g. after uploading elsewhere) without losing the processing history.
+- **Auto-generated reports**: Each session produces a Markdown report in `ComposedVideos/reports/` with system config, encoding settings, per-video timing/size, and performance summary. A `processing_report.md` in the output root always contains the latest report.
 - **~2:1 ultrawide aspect ratio** (5792:2814 = ~2.058:1): Cinematic format that accommodates the front camera's dominant position naturally. Works well on modern widescreen displays.
 - **No downscaling**: All cameras rendered at native pixel dimensions. Canvas is computed to fit them exactly.
 - **concat demuxer** (not concat filter): efficient sequential joining without re-encoding
@@ -207,12 +220,10 @@ meta_r(1448x938)  at (4344, 1876)     <- location panel
 
 ### Dependencies
 
-| Dependency | Version | Install                         |
-|------------|---------|---------------------------------|
-| Python     | 3.7+    | `winget install Python.Python.3.12` |
-| FFmpeg     | 5.0+    | `winget install Gyan.FFmpeg`    |
-
-Python path: `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`
+| Dependency | Version | Install (Windows)                | Install (macOS)         |
+|------------|---------|----------------------------------|-------------------------|
+| Python     | 3.7+    | `winget install Python.Python.3.12` | `brew install python`   |
+| FFmpeg     | 5.0+    | `winget install Gyan.FFmpeg`     | `brew install ffmpeg`   |
 
 ### Output Video Specs
 
@@ -226,7 +237,8 @@ Python path: `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`
 | Location panel   | 1448 x 938 px   (bottom-right, generated)  |
 | Frame Rate       | 36 fps (default; configurable via --fps) |
 | Video Codec (CPU)| H.264 libx264, CRF 18, preset slow      |
-| Video Codec (GPU)| HEVC hevc_nvenc, CQ 18, VBR p7, hvc1    |
+| Video Codec (GPU)| Windows: HEVC hevc_nvenc, CQ 18, VBR p7, hvc1 |
+|                  | macOS: HEVC hevc_videotoolbox, quality-mapped, hvc1 |
 | Audio            | AAC 192 kbps stereo (from front camera)  |
 | Container        | MP4, faststart                           |
 
@@ -261,7 +273,7 @@ Python path: `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`
 
 ## Future Enhancement Ideas
 
-- [ ] Skip already-processed files (check if output is newer than source)
+- [x] ~~Skip already-processed files~~ → SQLite tracking DB with `--force` override
 - [ ] Parallel processing of multiple events/days
 - [ ] Overlay a running clock from clip filename timestamps
 - [ ] GPS track overlay on back camera using est_lat/est_lon
