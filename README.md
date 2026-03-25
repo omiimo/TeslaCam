@@ -102,33 +102,47 @@ Restart your terminal after installing so the commands are on your PATH.
 
 </details>
 
-### 2. Navigate to Your TeslaCam Directory
+### 2. Run It
+
+The script needs to know where your Tesla dashcam footage lives (the `TeslaCam` folder) and where to put the composed videos. There are **two ways** to handle this:
+
+#### Option A: Run directly from the TeslaCam directory (simplest)
+
+If you `cd` into your `TeslaCam` folder (where the script lives alongside `SavedClips/`, `SentryClips/`, etc.), everything is auto-detected — no extra flags needed:
 
 ```bash
 # Windows
 cd D:\TESLADRIVE\TeslaCam
+python tesla_dashcam_composer.py --list
+python tesla_dashcam_composer.py --all --gpu
 
-# macOS (USB mount point varies)
+# macOS
 cd /Volumes/TESLADRIVE/TeslaCam
+python3 tesla_dashcam_composer.py --all --gpu
 ```
 
-### 3. Run It
+Input defaults to the script's directory. Output goes to `ComposedVideos/` inside that same directory.
+
+#### Option B: Run from anywhere using `--input` and `--output`
+
+If you want to run the script from a different location, or your footage is on a different drive, use `--input` to point to your `TeslaCam` folder and optionally `--output` to control where composed videos are saved:
 
 ```bash
-# List available dates and events
-python tesla_dashcam_composer.py --list
+# Point to TeslaCam folder on a USB drive, output to local disk
+python tesla_dashcam_composer.py --input "D:\TESLADRIVE\TeslaCam" --output "C:\Videos\Tesla" --all --gpu
 
-# Process a single event
-python tesla_dashcam_composer.py --event 2026-02-20_08-58-53 --gpu
-
-# Process all events for a date
-python tesla_dashcam_composer.py --date 2026-02-20 --gpu
-
-# Process everything with GPU acceleration
-python tesla_dashcam_composer.py --all --gpu
+# macOS: footage on USB, output to Desktop
+python3 tesla_dashcam_composer.py --input /Volumes/TESLADRIVE/TeslaCam --output ~/Desktop/TeslaVideos --all --gpu
 ```
 
-> On macOS, use `python3` instead of `python`.
+If you omit `--output`, composed videos are saved to `ComposedVideos/` inside the `--input` directory.
+
+> **How paths work:**
+> - `--input` = root TeslaCam folder (must contain `SavedClips/`, `SentryClips/`, etc.)
+> - `--source` = which subfolder to process (`SavedClips`, `SentryClips`, or `RecentClips`)
+> - `--output` = where composed videos are saved (default: `{input}/ComposedVideos/`)
+>
+> The script reads from `{input}/{source}/` and writes to `{output}/{source}/{date}/`.
 
 ---
 
@@ -142,15 +156,15 @@ python tesla_dashcam_composer.py [OPTIONS]
 
 | Option              | Short | Description                                        | Default        |
 |---------------------|-------|----------------------------------------------------|----------------|
+| `--input PATH`      | `-i`  | Root TeslaCam directory (contains `SavedClips/` etc.) | Script's own directory |
+| `--output PATH`     | `-o`  | Where to save composed videos                      | `{input}/ComposedVideos/` |
+| `--source NAME`     | `-s`  | Which subfolder to process: `SavedClips`, `SentryClips`, `RecentClips` | `SavedClips` |
 | `--list`            | `-l`  | List available dates/events and exit               | —              |
 | `--mode event\|day` | `-m`  | One video per event, or one merged video per day   | `event`        |
 | `--event NAME`      | `-e`  | Process a single event folder                      | —              |
 | `--date YYYY-MM-DD` | `-d`  | Process all events for a date                      | —              |
 | `--all`             | `-a`  | Process everything available                       | —              |
 | `--force`           | `-f`  | Re-process already-completed events                | —              |
-| `--source NAME`     | `-s`  | Clip folder: `SavedClips`, `SentryClips`, `RecentClips` | `SavedClips` |
-| `--input PATH`      | `-i`  | Root TeslaCam directory                            | Script location |
-| `--output PATH`     | `-o`  | Output directory                                   | `ComposedVideos/` |
 | `--gpu`             |       | GPU encoding (NVENC on Win, VideoToolbox on Mac)   | CPU            |
 | `--fps N\|auto`     |       | Target frame rate (`36`, `auto`, or any integer)   | `36`           |
 | `--crf N`           |       | Quality level (0 = lossless, 18 = default, 28 = smaller) | `18`   |
@@ -195,8 +209,11 @@ python tesla_dashcam_composer.py --all --gpu --crf 23
 # Auto-detect FPS from source clips
 python tesla_dashcam_composer.py --all --gpu --fps auto
 
-# Custom output directory
-python tesla_dashcam_composer.py --all --gpu --output "E:\Videos\Tesla"
+# Run from anywhere — point to TeslaCam folder on USB drive
+python tesla_dashcam_composer.py --input "D:\TESLADRIVE\TeslaCam" --all --gpu
+
+# Run from anywhere — custom input AND output directories
+python tesla_dashcam_composer.py --input "D:\TESLADRIVE\TeslaCam" --output "C:\Videos\Tesla" --all --gpu
 
 # Force re-process everything
 python tesla_dashcam_composer.py --all --gpu --force
@@ -236,19 +253,26 @@ GPU encoding is **5–8× faster** than CPU with comparable quality. Always use 
 
 ## Output Structure
 
+Output is written to `{output}/{source}/{date}/`. By default, `{output}` is `ComposedVideos/` inside your TeslaCam directory:
+
 ```
-ComposedVideos/
-├── SavedClips/
-│   └── 2026-02-20/
-│       ├── Tesla_Dashcam_2026-02-20_08-58-53.mp4   ← event mode
-│       ├── Tesla_Dashcam_2026-02-20_09-17-57.mp4
-│       └── Tesla_Dashcam_2026-02-20.mp4             ← day mode
+TeslaCam/                              ← --input (default: script directory)
+├── SavedClips/                        ← source footage (read by the script)
+│   └── 2026-02-20_08-58-53/
 ├── SentryClips/
-│   └── ...
-├── processing_history.db          ← SQLite tracking database
-├── processing_report.md           ← latest session report
-└── reports/
-    └── report_2026-02-21_17-49-25.md   ← per-session archive
+├── tesla_dashcam_composer.py
+└── ComposedVideos/                    ← --output (default: {input}/ComposedVideos/)
+    ├── SavedClips/
+    │   └── 2026-02-20/
+    │       ├── Tesla_Dashcam_2026-02-20_08-58-53.mp4   ← event mode
+    │       ├── Tesla_Dashcam_2026-02-20_09-17-57.mp4
+    │       └── Tesla_Dashcam_2026-02-20.mp4             ← day mode
+    ├── SentryClips/
+    │   └── ...
+    ├── processing_history.db          ← SQLite tracking database
+    ├── processing_report.md           ← latest session report
+    └── reports/
+        └── report_2026-02-21_17-49-25.md   ← per-session archive
 ```
 
 ---
