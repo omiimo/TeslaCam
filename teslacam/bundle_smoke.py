@@ -72,6 +72,7 @@ def run(app, report, scheme=None):
                 app.styleHints().setColorScheme(Qt.ColorScheme.Dark if scheme == 'dark' else Qt.ColorScheme.Light)
                 app.processEvents()
             win = DesktopWindow()
+            messages.append(f'Native window: {win.windowTitle()}')
             if scheme:
                 target = float(os.environ.get('QT_SCALE_FACTOR', '1'))
                 screen = min(app.screens(), key=lambda s: abs(s.devicePixelRatio()-target))

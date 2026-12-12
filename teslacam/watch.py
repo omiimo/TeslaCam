@@ -2,6 +2,7 @@
 
 import sys
 from fractions import Fraction as F
+from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
@@ -158,7 +159,8 @@ class CameraMap(QWidget):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('TeslaCam')
+        version = QApplication.applicationVersion()
+        self.setWindowTitle(f'TeslaCam · {version}' if version else 'TeslaCam')
         bounds = self.screen().availableGeometry()
         self.resize(min(1240, bounds.width()-24), min(760, bounds.height()-60))
         self.catalog = self.transport = None
@@ -490,5 +492,9 @@ def application():
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName('TeslaCam')
     app.setOrganizationName('TeslaCam Desktop')
+    if getattr(sys, 'frozen', False):
+        revision = (Path(sys._MEIPASS)/'notices'/'build-revision.txt').read_text(encoding='ascii').strip()
+        sha, _, state = revision.partition(' ')
+        app.setApplicationVersion(sha[:8]+(' '+state if state else ''))
     install(app)
     return app

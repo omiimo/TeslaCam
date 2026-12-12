@@ -5,6 +5,7 @@ import hashlib
 import importlib.metadata as md
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,20 @@ BUILD = REPO / 'build' / 'desktop'
 DIST = REPO / 'dist'
 SOURCE = 'ffmpeg-8.0.1'
 SOURCE_SHA256 = '05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41'
+
+
+def source_revision():
+    if (REPO/'.git').exists():
+        rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
+        if subprocess.check_output(['git', 'status', '--porcelain'], cwd=REPO):
+            return rev + ' (local changes)'
+    elif (REPO/'REVISION.txt').is_file():
+        rev = (REPO/'REVISION.txt').read_text(encoding='ascii').strip()
+    else:
+        return 'unversioned source'
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', rev):
+        raise ValueError('Invalid source revision stamp.')
+    return rev
 
 
 def sources():
@@ -46,6 +61,7 @@ def mac_tools(src):
 
 
 def gather_notices(notice, src, tool, version):
+    (notice/'build-revision.txt').write_text(source_revision()+'\n', encoding='ascii')
     shutil.copy2(REPO/'packaging'/'THIRD_PARTY.txt', notice)
     for path in [*src.glob('COPYING*'), src/'LICENSE.md', src/'CREDITS']:
         shutil.copy2(path, notice/('FFmpeg-' + path.name))

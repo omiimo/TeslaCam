@@ -4,6 +4,8 @@ Unzip the **Windows x64** archive to your computer and double-click **TeslaCam.e
 
 ## Watch
 
+The portable window title includes its build revision. After replacing a build, extract the **whole** new archive and launch that copy; the revision distinguishes it from an older extraction.
+
 Choose **Open recording folder** and select a TeslaCam drive, a Saved/Sentry/Recent folder, or an event. Select an event time or **Full day** under a recording source. Flat RecentClips timestamps are individually selectable. Library discovery reads names, event metadata and clip headers; selecting a recording indexes its sample timestamps. Days follow the filename's local calendar time and split recordings at midnight. Events keep their full duration across midnight. On large drives indexing can take a moment.
 
 Front is centered above rear; left/right repeaters and pillars sit on their respective sides. The display scales to your screen, not the other way around. **Space** plays/pauses, **Left/Right** move five seconds, **F/Escape** enter/leave full screen, and **M** mutes. Front audio starts on if a compatible output device and source track are available. Seeking or buffering clears all camera views together. Watch creates no intermediate media and requires no destination.
