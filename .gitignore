@@ -34,3 +34,6 @@ event.json
 __pycache__/
 *.pyc
 *.pyo
+.venv/
+build/
+dist/
