@@ -167,3 +167,45 @@ class WatchTests(unittest.TestCase):
                 until(lambda: win.screen.frame and win.screen.frame.media == 0)
             finally:
                 win.close()
+
+    def test_selected_recording_can_prepare_from_empty_upload_library(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QPushButton
+        from teslacam.desktop import DesktopWindow
+        from teslacam.outputs import Store
+        from teslacam.upload_ui import UploadDialog
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            clip(root/'clips'/'RecentClips')
+            win = DesktopWindow()
+            win.show()
+            try:
+                win.open_folder(root/'clips')
+                deadline = time.monotonic()+8
+                while not win.transport:
+                    self.assertLess(time.monotonic(), deadline)
+                    self.app.processEvents()
+                    time.sleep(.005)
+                timer = QTimer()
+                timer.setInterval(10)
+                def choose_prepare():
+                    dialog = self.app.activeModalWidget()
+                    if not isinstance(dialog, UploadDialog):
+                        return
+                    if time.monotonic() > deadline:
+                        dialog.reject()
+                    elif not dialog.busy:
+                        for b in dialog.findChildren(QPushButton):
+                            if b.isVisibleTo(dialog) and b.property('primary') and 'prepare' in b.text().lower():
+                                b.click()
+                                return
+                timer.timeout.connect(choose_prepare)
+                store = Store(root/'state'/'desktop.db')
+                with patch.object(win, 'store', return_value=store), patch.object(win, 'open_export', return_value=None) as export:
+                    timer.start()
+                    win.open_uploads()
+                    timer.stop()
+                    export.assert_called_once_with('upload')
+            finally:
+                win.close()

@@ -4,17 +4,19 @@ import sys
 from fractions import Fraction as F
 from threading import Event
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-    QPushButton, QSlider, QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QPushButton, QSizePolicy, QSlider, QSplitter, QStackedWidget, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from .catalog import discover
 from .layout import CAMERAS
 from .player import MEDIA_ERRORS, Picture, Transport
 from .timeline import Timeline
+from .theme import heading, install, primary
 
 
 def duration(t):
@@ -46,7 +48,7 @@ class Screen(QWidget):
         self.timeline = self.frame = None
         self.message = 'Choose a recording folder'
         self.detail = 'Open a TeslaCam drive, clip folder or event to watch it here.'
-        self.setMinimumSize(360, 220)
+        self.setMinimumSize(230, 120)
         self.setAccessibleName('Synchronized camera view')
 
     def paintEvent(self, _):
@@ -80,9 +82,13 @@ class Screen(QWidget):
                 p.setPen(QColor('#f6b995' if tile else '#bccacb'))
                 p.drawText(cell, Qt.AlignmentFlag.AlignCenter, 'Unreadable' if tile else
                            'Not recorded' if self.frame else self.message)
-            p.setFont(QFont(self.font().family(), 9, QFont.Weight.DemiBold))
-            name = cam.replace('_', ' ').title()
-            label = QRectF(cell.x()+5, cell.y()+4, p.fontMetrics().horizontalAdvance(name)+12, 20)
+            font = QFont(self.font())
+            font.setWeight(QFont.Weight.DemiBold)
+            p.setFont(font)
+            name = p.fontMetrics().elidedText(cam.replace('_', ' ').title(), Qt.TextElideMode.ElideRight,
+                                             max(1, int(cell.width())-16))
+            label = QRectF(cell.x()+3, cell.y()+3, p.fontMetrics().horizontalAdvance(name)+10,
+                           p.fontMetrics().height()+3)
             p.fillRect(label, QColor(15, 23, 26, 195))
             p.setPen(QColor('#ffffff'))
             p.drawText(label, Qt.AlignmentFlag.AlignCenter, name)
@@ -119,11 +125,42 @@ class TimelineBar(QSlider):
                 p.drawLine(QPointF(x, 0), QPointF(x, 5))
 
 
+class CameraMap(QWidget):
+    """Orientation diagram for the empty library, not pretend footage."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAccessibleName('Camera layout: front centered above rear, repeaters and pillars on either side.')
+        self.setMinimumHeight(98)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+    def sizeHint(self):
+        return QSize(340, 168)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = min(self.width()-4, 2.24*(self.height()-4), 390)
+        h = w/2.24
+        p.translate((self.width()-w)/2, (self.height()-h)/2)
+        pal = self.palette()
+        for x, y, sw, sh, name in [(0, 0, 1, 1, 'Left'), (1, 0, 2, 2, 'Front'), (3, 0, 1, 1, 'Right'),
+                                    (0, 1, 1, 1, 'Pillar'), (3, 1, 1, 1, 'Pillar'), (1.5, 2, 1, 1, 'Rear')]:
+            box = QRectF(w*x/4+2, h*y/3+2, w*sw/4-4, h*sh/3-4)
+            center = name == 'Front'
+            p.setBrush(pal.highlight() if center else pal.alternateBase())
+            p.setPen(pal.highlight().color() if center else pal.mid().color())
+            p.drawRoundedRect(box, 4, 4)
+            p.setPen(pal.highlightedText().color() if center else pal.text().color())
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
+
+
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('TeslaCam')
-        self.resize(1240, 760)
+        bounds = self.screen().availableGeometry()
+        self.resize(min(1240, bounds.width()-24), min(760, bounds.height()-60))
         self.catalog = self.transport = None
         self.token, self.abort = 0, Event()
         self.signals = JobSignals()
@@ -135,40 +172,73 @@ class Window(QMainWindow):
         page = QVBoxLayout(root)
         page.setContentsMargins(18, 12, 18, 12)
         page.setSpacing(12)
-        top = QHBoxLayout()
-        title = QLabel('TeslaCam')
-        title.setObjectName('brand')
-        top.addWidget(title)
-        top.addStretch()
+        self.top = QHBoxLayout()
+        self.top.addWidget(heading('TeslaCam'))
+        self.top.addStretch()
+        self.library_button = QPushButton('Recordings')
+        self.library_button.setCheckable(True)
+        self.library_button.setAccessibleName('Show or hide recording library')
+        self.library_button.toggled.connect(self.toggle_library)
+        self.library_button.hide()
+        self.top.addWidget(self.library_button)
+        self.change_folder = QPushButton('Change folder…')
+        self.change_folder.clicked.connect(self.choose)
+        self.change_folder.hide()
+        self.top.addWidget(self.change_folder)
+        page.addLayout(self.top)
+        self.stage = QStackedWidget()
+        page.addWidget(self.stage, 1)
+        self.welcome = QWidget()
+        self.welcome.setObjectName('sheet')
+        welcome = QVBoxLayout(self.welcome)
+        welcome.setContentsMargins(24, 16, 24, 16)
+        welcome.setSpacing(9)
+        welcome.addStretch(1)
+        self.map = CameraMap()
+        welcome.addWidget(self.map, 2)
+        self.welcome_title = heading('Watch your recordings')
+        self.welcome_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        welcome.addWidget(self.welcome_title)
+        self.welcome_copy = QLabel('Open a TeslaCam drive or clip folder to play the cameras together. '
+                                   'No export or sign-in needed.')
+        self.welcome_copy.setWordWrap(True)
+        self.welcome_copy.setProperty('muted', True)
+        self.welcome_copy.setMaximumWidth(490)
+        self.welcome_copy.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        welcome.addWidget(self.welcome_copy, 0, Qt.AlignmentFlag.AlignHCenter)
+        welcome.addSpacing(5)
         self.open_button = QPushButton('Open recording folder…')
-        self.open_button.setObjectName('primary')
+        primary(self.open_button)
         self.open_button.clicked.connect(self.choose)
-        top.addWidget(self.open_button)
-        page.addLayout(top)
+        welcome.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        welcome.addStretch(1)
+        self.stage.addWidget(self.welcome)
         self.split = QSplitter()
-        page.addWidget(self.split, 1)
+        self.stage.addWidget(self.split)
         self.library = QTreeWidget()
         self.library.setHeaderLabel('Recordings')
         self.library.setAccessibleName('Events and full days')
-        self.library.setMinimumWidth(140)
+        self.library.setMinimumWidth(150)
         self.library.itemSelectionChanged.connect(self.selected)
         self.split.addWidget(self.library)
         main = QWidget()
         play = QVBoxLayout(main)
         play.setContentsMargins(12, 0, 0, 0)
         play.setSpacing(8)
-        self.heading = QLabel('Watch')
-        self.heading.setObjectName('heading')
-        play.addWidget(self.heading)
+        self.viewer_header = QHBoxLayout()
+        self.heading = heading('Watch', 2)
+        self.viewer_header.addWidget(self.heading, 1)
+        play.addLayout(self.viewer_header)
         self.screen = Screen()
         play.addWidget(self.screen, 1)
         self.bar = TimelineBar()
         self.bar.sliderReleased.connect(lambda: self.seek_fraction(self.bar.value()))
         self.bar.actionTriggered.connect(self.slider_action)
         play.addWidget(self.bar)
+        self.transport_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         row = QHBoxLayout()
         self.play_button = QPushButton('Play')
-        self.play_button.setObjectName('play')
+        primary(self.play_button)
         self.play_button.clicked.connect(self.toggle)
         self.before, self.after = QPushButton('−5 s'), QPushButton('+5 s')
         self.before.clicked.connect(lambda: self.skip(-5))
@@ -182,14 +252,18 @@ class Window(QMainWindow):
         for button in [self.play_button, self.before, self.after, self.clock]:
             row.addWidget(button)
         row.addStretch()
-        row.addWidget(self.mute)
-        row.addWidget(self.full)
-        play.addLayout(row)
+        self.transport_row.addLayout(row, 1)
+        audio_view = QHBoxLayout()
+        audio_view.addWidget(self.mute)
+        audio_view.addWidget(self.full)
+        self.transport_row.addLayout(audio_view)
+        play.addLayout(self.transport_row)
         self.split.addWidget(main)
         self.split.setSizes([205, 970])
         self.split.setStretchFactor(1, 1)
         self.footer = QHBoxLayout()
-        self.status = QLabel('Watch reads your originals. No export or account needed.')
+        self.status = QLabel('Original recordings stay on your drive.')
+        self.status.setProperty('muted', True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         self.footer.addWidget(self.status, 1)
@@ -205,6 +279,32 @@ class Window(QMainWindow):
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self.tick)
         self.timer.start(10)
+        self.open_button.setFocus()
+
+    def toggle_library(self, visible):
+        if self.width() < 850 and self.stage.currentWidget() is self.split:
+            self.library.setVisible(visible)
+            if visible:
+                self.library.setFocus()
+
+    def adapt(self):
+        viewing = self.stage.currentWidget() is self.split
+        compact = self.width() < 850
+        self.change_folder.setVisible(viewing and not self.isFullScreen())
+        self.library_button.setVisible(viewing and compact and not self.isFullScreen())
+        self.library.setVisible(viewing and not self.isFullScreen() and (not compact or self.library_button.isChecked()))
+        narrow = self.width() - (self.library.width() if self.library.isVisible() else 0) < 595
+        self.transport_row.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
+        self.map.setVisible(self.height() > 385)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'transport_row'):
+            self.adapt()
+
+    def show_stage(self, viewing):
+        self.stage.setCurrentWidget(self.split if viewing else self.welcome)
+        self.adapt()
 
     def controls(self, enabled):
         for w in [self.play_button, self.before, self.after, self.bar, self.mute]:
@@ -232,7 +332,10 @@ class Window(QMainWindow):
 
     def load(self, message, operation):
         self.retire()
+        self.show_stage(bool(self.catalog and self.catalog.files))
         self.screen.message, self.screen.detail = message, ''
+        self.welcome_title.setText(message)
+        self.welcome_copy.setText('Reading local files. The originals will not be changed.')
         self.status.setText(message)
         cancel = self.abort
 
@@ -246,7 +349,8 @@ class Window(QMainWindow):
         item = self.library.currentItem()
         selection = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         if selection:
-            self.heading.setText(selection.label)
+            label = selection.name.replace('_', ' · ', 1)
+            self.heading.setText(f'{selection.kind}   {label}')
             self.load('Reading camera timestamps…', lambda check: Timeline(selection, check))
 
     def loaded(self, token, result, error):
@@ -255,6 +359,8 @@ class Window(QMainWindow):
         if error:
             self.screen.message = 'Cannot open recording'
             self.screen.detail = error
+            self.welcome_title.setText(self.screen.message)
+            self.welcome_copy.setText(error)
             self.status.setText(error)
         elif isinstance(result, Timeline):
             self.use_timeline(result)
@@ -281,18 +387,24 @@ class Window(QMainWindow):
             else:
                 self.screen.message = 'No camera recordings found'
                 self.screen.detail = 'Choose a SavedClips, SentryClips, RecentClips or event folder.'
+                self.show_stage(False)
+                self.welcome_title.setText(self.screen.message)
+                self.welcome_copy.setText(self.screen.detail)
                 self.status.setText(self.screen.detail)
             if result.warnings:
                 QMessageBox.warning(self, 'Some entries could not be read', '\n'.join(result.warnings[:12]))
         self.screen.update()
 
     def use_timeline(self, timeline):
+        self.show_stage(True)
         self.screen.timeline = self.bar.timeline = timeline
         self.screen.message = 'Buffering'
         self.transport = Transport(timeline, round(self.screen.width() * self.devicePixelRatioF()))
         self.mute.setChecked(False)
         self.mute.setText('Mute')
         self.controls(True)
+        if self.width() < 850 and self.library_button.isChecked():
+            self.library_button.setChecked(False)
         self.bar.setToolTip('\n'.join(f'{duration(p)}: skipped {duration(b-a)} of missing footage'
                                       for p, a, b in timeline.gaps) or 'No recording gaps')
 
@@ -361,6 +473,7 @@ class Window(QMainWindow):
         self.library.setVisible(not full)
         self.full.setText('Exit full screen' if full else 'Full screen')
         self.showFullScreen() if full else self.showNormal()
+        self.adapt()
 
     def leave_fullscreen(self):
         if self.isFullScreen():
@@ -373,30 +486,9 @@ class Window(QMainWindow):
         super().closeEvent(event)
 
 
-STYLE = """
-QMainWindow { background: #ecf1f0; } QWidget { color: #17272b; }
-QLabel#brand { font-size: 23px; font-weight: 700; }
-QLabel#heading { font-size: 16px; font-weight: 600; }
-QPushButton { background: #f9fbfa; border: 1px solid #aebfbe; padding: 6px 12px; border-radius: 4px; }
-QPushButton:hover { background: #dce8e7; } QPushButton:pressed, QPushButton:checked { background: #bed4d2; }
-QPushButton:focus, QTreeWidget:focus, QSlider:focus { border: 2px solid #217573; }
-QPushButton:disabled { color: #778385; background: #e6eae9; }
-QPushButton#primary, QPushButton#play:enabled { color: white; background: #225d5e; border-color: #225d5e; }
-QPushButton#primary:hover, QPushButton#play:hover { background: #174949; }
-QTreeWidget { background: #f8faf9; border: 1px solid #c0ccca; padding: 3px; }
-QTreeWidget::item { min-height: 27px; } QTreeWidget::item:selected { background: #c9e2dd; color: #153a39; }
-QHeaderView::section { padding: 7px; background: #e3ebe9; border: 0px; }
-QSlider::groove:horizontal { height: 5px; background: #bdccca; }
-QSlider::sub-page:horizontal, QSlider::handle:horizontal { background: #286766; }
-QSlider::handle:horizontal { width: 13px; margin: -4px 0; border-radius: 5px; }
-"""
-
-
 def application():
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName('TeslaCam')
     app.setOrganizationName('TeslaCam Desktop')
-    app.setStyle('Fusion')
-    app.setPalette(app.style().standardPalette())
-    app.setStyleSheet(STYLE)
+    install(app)
     return app

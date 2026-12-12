@@ -20,7 +20,7 @@
 
 ## Desktop app
 
-**Watch first:** open a drive or folder, choose an event or day, and play the original camera files in sync. No rendering, account or output folder is required. Native-size MP4 export, an optional strict FFV1 master, and private-by-default YouTube uploads are separate actions in the same window. See the [desktop guide](DESKTOP_GUIDE.md) for portable builds, supported lossless inputs, privacy choices and safe cleanup. The commands below document the **legacy CLI**.
+**Watch first:** open a drive or folder, choose an event or day, and play the original camera files in sync. No rendering, account or output folder is required. Export a high-quality H.264 MP4 for viewing/YouTube, or a separate **`.master.mp4`** with FFV1, exact 24/36 fps or mixed camera timing, and original front PCM. Only a prepared upload copy is eligible for the private-by-default YouTube flow. See the [desktop guide](DESKTOP_GUIDE.md) for portable builds, supported lossless inputs, privacy choices and safe cleanup. The commands below document the **legacy CLI**.
 
 ## Output Layout
 

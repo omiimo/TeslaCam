@@ -15,6 +15,13 @@ from uuid import uuid4
 
 from .timeline import file_identity
 
+MASTER_SUFFIX = '.master.mp4'
+
+
+def export_name_matches(path, profile):
+    return (path.suffix.lower() == '.mp4'
+            and path.name.lower().endswith(MASTER_SUFFIX) == (profile == 'master'))
+
 
 def no_links(path):
     path = Path(path).absolute()
@@ -94,7 +101,7 @@ def digest_file(fp, check=lambda: None):
 
 @contextmanager
 def open_verified(output):
-    if output.profile != 'upload' or output.path.suffix.lower() != '.mp4':
+    if output.profile != 'upload' or not export_name_matches(output.path, 'upload'):
         raise ValueError('Only a registered upload MP4 is eligible.')
     path = safe_destination(output.path, output.source_root)
     with path.open('rb') as fp:
@@ -124,6 +131,8 @@ class Store:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
 
     def record(self, path, profile, digest, timeline, options):
+        if profile not in ('master', 'upload', 'mp4') or not export_name_matches(path, profile):
+            raise ValueError('The export profile does not match the output filename.')
         key = uuid4().hex
         sources = [[str(t.rec.path), t.identity] for t in timeline.tracks]
         with closing(sqlite3.connect(self.path)) as db, db:

@@ -23,7 +23,10 @@ jobs:
         with:
           python-version: '3.12'
           architecture: ${{ matrix.arch }}
-      - run: python -m pip install -r requirements-build.txt
+      - if: runner.os == 'Windows'
+        run: python -m pip install -r requirements-build.txt
+      - if: runner.os == 'macOS'
+        run: python -m pip install --only-binary=:all: --require-hashes -r packaging/requirements-macos-arm64.lock
       - if: runner.os == 'Windows'
         run: choco install ffmpeg --yes --no-progress
       - if: runner.os == 'macOS'

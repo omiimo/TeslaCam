@@ -11,13 +11,17 @@ from .watch import Window
 class DesktopWindow(Window):
     def __init__(self):
         super().__init__()
-        self.export_button = QPushButton('Export recording…')
+        self.export_button = QPushButton('Export…')
+        self.export_button.setAccessibleName('Export recording')
         self.export_button.setEnabled(False)
-        self.export_button.clicked.connect(self.open_export)
+        self.export_button.clicked.connect(lambda: self.open_export())
         self.uploads_button = QPushButton('YouTube uploads…')
         self.uploads_button.clicked.connect(self.open_uploads)
-        self.footer.addWidget(self.export_button)
-        self.footer.addWidget(self.uploads_button)
+        self.viewer_header.addWidget(self.export_button)
+        self.top.addWidget(self.uploads_button)
+        self.setTabOrder(self.open_button, self.uploads_button)
+        self.setTabOrder(self.library, self.play_button)
+        self.setTabOrder(self.full, self.export_button)
 
     def controls(self, enabled):
         super().controls(enabled)
@@ -34,13 +38,16 @@ class DesktopWindow(Window):
         if self.transport and self.transport.playing:
             self.toggle()
 
-    def open_export(self):
+    def open_export(self, profile='mp4'):
         from .export_ui import ExportDialog
         self.pause()
         try:
-            dialog = ExportDialog(self.transport.timeline, self.transport.position, self.store(), self)
+            dialog = ExportDialog(self.transport.timeline, self.transport.position, self.store(), self,
+                                  initial_profile=profile)
             dialog.exec()
+            output = dialog.output
             dialog.deleteLater()
+            return output
         except (OSError, sqlite3.Error, ValueError) as exc:
             QMessageBox.warning(self, 'Cannot open export', str(exc))
 
@@ -48,8 +55,16 @@ class DesktopWindow(Window):
         from .upload_ui import UploadDialog
         self.pause()
         try:
-            dialog = UploadDialog(self.store(), self)
-            dialog.exec()
-            dialog.deleteLater()
+            store = self.store()
+            while True:
+                dialog = UploadDialog(store, self, can_prepare=self.transport is not None)
+                dialog.exec()
+                next_step = dialog.next_step
+                dialog.deleteLater()
+                if next_step == 'prepare' and self.transport and self.open_export('upload'):
+                    continue
+                if next_step == 'library':
+                    (self.library if self.library.isVisible() else self.open_button).setFocus()
+                break
         except (OSError, sqlite3.Error, ValueError) as exc:
             QMessageBox.warning(self, 'Cannot open YouTube uploads', str(exc))

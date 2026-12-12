@@ -17,21 +17,25 @@ def desktop_test_app():
     app = application()
     if sys.platform == 'win32' and app.platformName() == 'offscreen':
         from PySide6.QtGui import QFont
-        app.setFont(QFont('Segoe UI', 10))
+        font = QFont(app.font())
+        font.setFamily('Segoe UI')
+        app.setFont(font)
     return app
 
 
 def clip(folder, stamp=STAMP, camera='front', *, size=(96, 64), rate=24,
-         duration=1, audio=False, start=0, flash=True, color=None, audio_rate=48000):
+         duration=1, audio=False, start=0, flash=True, color=None, audio_rate=48000, stereo=False):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f'{stamp}-{camera}.mp4'
     source = f'testsrc2=size={size[0]}x{size[1]}:rate={rate}' if not color else (
         f'color={color}:size={size[0]}x{size[1]}:rate={rate}')
     cmd = ['ffmpeg', '-v', 'error', '-nostdin', '-n', '-f', 'lavfi', '-i', source]
     if audio:
+        effect = "volume='if(between(t,0.5,0.75),1,0)':eval=frame"
+        if stereo:
+            effect += ',pan=stereo|c0=c0|c1=0.25*c0'
         cmd += ['-f', 'lavfi', '-i', f'sine=frequency=523.25:sample_rate={audio_rate}',
-                '-af', "volume='if(between(t,0.5,0.75),1,0)':eval=frame",
-                '-c:a', 'aac']
+                '-af', effect, '-c:a', 'aac']
     if flash:
         cmd += ['-vf', "drawbox=x=0:y=0:w=iw/4:h=ih/4:t=fill:color=white:"
                 "enable='between(t,0.5,0.749)'"]

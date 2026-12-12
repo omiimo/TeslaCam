@@ -132,7 +132,7 @@ class Fixture(unittest.TestCase):
         self.service = self.reopen()
 
     def record(self, profile):
-        path = self.folder / (profile + ('.mkv' if profile == 'master' else '.mp4'))
+        path = self.folder / (profile + ('.master.mp4' if profile == 'master' else '.mp4'))
         path.write_bytes(DATA)
         return self.store.record(path, profile, hashlib.sha256(DATA).hexdigest(), self.timeline, {})
 
@@ -581,46 +581,140 @@ class AuthTests(Fixture):
 
 
 class DialogTests(Fixture):
-    def test_window_is_offline_and_requires_distinct_visibility_playback_and_cleanup_gestures(self):
+    def setUp(self):
+        super().setUp()
         from PySide6.QtWidgets import QApplication
+        from teslacam.theme import install
+        self.app = QApplication.instance() or QApplication([])
+        if not self.app.property('teslacamThemeInstalled'):
+            install(self.app)
+
+    def until(self, condition):
+        end = time.monotonic() + 8
+        while time.monotonic() < end and not condition():
+            self.app.processEvents()
+            time.sleep(.005)
+        self.assertTrue(condition())
+        self.app.processEvents()
+
+    def dialog(self, **kwargs):
         from teslacam.upload_ui import UploadDialog
-        app = QApplication.instance() or QApplication([])
-        def idle():
-            end = time.monotonic() + 8
-            while time.monotonic() < end and dialog.busy:
-                app.processEvents()
-                time.sleep(.005)
-            self.assertFalse(dialog.busy)
         with patch('teslacam.upload_ui.YouTube', return_value=self.service):
-            dialog = UploadDialog(self.store)
+            dialog = UploadDialog(self.store, **kwargs)
         self.addCleanup(dialog.close)
-        idle()
+        dialog.resize(640, 490)
+        dialog.show()
+        self.until(lambda: not dialog.busy)
+        return dialog
+
+    def assert_primary(self, dialog, button):
+        from PySide6.QtWidgets import QPushButton
+        self.assertIs(dialog.primary_action, button)
+        self.assertTrue(button.isVisible() and button.isEnabled())
+        self.assertEqual([b for b in dialog.findChildren(QPushButton) if b.property('primary')], [button])
+
+    def test_empty_hands_off_to_export_or_library_without_checking_account(self):
+        with patch.object(self.service, 'library', return_value=[]), \
+                patch.object(self.vault, 'get', side_effect=AssertionError('No credential reads')) as credentials:
+            for can_prepare, route in ((False, 'library'), (True, 'prepare')):
+                with self.subTest(route=route):
+                    d = self.dialog(can_prepare=can_prepare)
+                    self.assertIsNone(d.next_step)
+                    self.assertEqual(d.headline.text(), 'Prepare your first upload')
+                    self.assert_primary(d, d.prepare)
+                    self.assertIs(d.focusWidget(), d.prepare)
+                    self.assertTrue(d.prepare.isVisible())
+                    self.assertTrue(d.account_toggle.isVisible())
+                    self.assertFalse(any(w.isVisible() for w in (d.files, d.title, d.privacy, d.bar,
+                                     d.setup, d.sign, d.check, d.watch, d.played, d.clean, d.recover, d.details_toggle)))
+                    d.account_toggle.click()
+                    self.assertTrue(d.import_json.isVisible() and d.sign.isVisible())
+                    d.account_toggle.click()
+                    d.prepare.click()
+                    self.assertEqual((d.result(), d.next_step), (d.DialogCode.Accepted, route))
+            credentials.assert_not_called()
+        self.assertFalse(self.http.calls)
+
+    def test_unreadable_registry_does_not_offer_an_empty_state_handoff(self):
+        with patch.object(self.service, 'library', side_effect=sqlite3.OperationalError('private diagnostics')):
+            d = self.dialog(can_prepare=True)
+            self.assert_primary(d, d.retry)
+            self.assertFalse(d.prepare.isVisible())
+            self.assertNotIn('private diagnostics', d.status.text())
+            d.handoff()
+            self.assertIsNone(d.next_step)
+        d.retry.click()
+        self.until(lambda: not d.busy)
+        self.assert_primary(d, d.upload)
+        self.assertFalse(self.http.calls)
+
+    def test_only_the_current_transfer_processing_review_or_cleanup_step_is_presented(self):
+        dialog = self.dialog()
+        def idle():
+            self.until(lambda: not dialog.busy)
         self.assertFalse(self.http.calls)
         self.assertEqual(dialog.privacy.currentData(), 'private')
         self.assertEqual(dialog.files.currentData(), self.out.id)
-        self.assertFalse(dialog.clean.isEnabled())
+        self.assertTrue(dialog.title.isVisible() and dialog.privacy.isVisible())
+        self.assert_primary(dialog, dialog.upload)
+        self.assertFalse(any(w.isVisible() for w in (dialog.bar, dialog.clean, dialog.check, dialog.recover)))
         dialog.privacy.setCurrentIndex(2)
         with patch.object(dialog, '_yes', return_value=False) as confirm:
             dialog.upload.click()
             confirm.assert_called_once()
         self.assertFalse(self.http.calls)
-        with patch.object(dialog, '_yes', return_value=True):
+        waiting, release = threading.Event(), threading.Event()
+        def hold_response(response):
+            waiting.set()
+            release.wait(5)
+            return response
+        self.http.on_chunk = hold_response
+        try:
+            with patch.object(dialog, '_yes', return_value=True):
+                dialog.upload.click()
+            self.until(waiting.is_set)
+            self.assert_primary(dialog, dialog.pause)
+            self.assertTrue(dialog.bar.isVisible())
+            self.assertEqual(dialog.bar.value(), 0, 'Unacknowledged bytes must not count as progress.')
+            self.assertFalse(dialog.title.isVisible() or dialog.privacy.isVisible() or dialog.clean.isVisible())
+            dialog.pause.click()
+        finally:
+            release.set()
+            idle()
+        self.assertEqual(dialog.headline.text(), 'Transfer paused')
+        self.assertTrue(dialog.bar.isVisible())
+        self.assertEqual(dialog.bar.value(), round(1000 * BLOCK / len(DATA)))
+        self.assertIn(f'{BLOCK:,} of {len(DATA):,} bytes acknowledged', dialog.acknowledgement.text())
+        self.assert_primary(dialog, dialog.upload)
+        self.http.on_chunk = None
+        with patch.object(dialog, '_yes', side_effect=AssertionError('Resuming is not a new public upload')):
             dialog.upload.click()
             idle()
         self.assertEqual(self.http.sessions[0]['status']['privacyStatus'], 'public')
         self.assertTrue(all(thread != threading.get_ident() for _, _, thread in self.http.calls))
-        self.assertTrue(dialog.watch.isEnabled())
-        self.assertFalse(dialog.played.isEnabled())
+        self.assert_primary(dialog, dialog.check)
+        self.assertFalse(any(w.isVisible() for w in (dialog.bar, dialog.privacy, dialog.watch, dialog.played, dialog.clean)))
+        dialog.check.click()
+        idle()
+        self.assertIn('processing', dialog.headline.text())
+        self.assert_primary(dialog, dialog.check)
         self.http.processing = 'succeeded'
         dialog.check.click()
         idle()
-        self.assertTrue(dialog.played.isEnabled())
-        self.assertFalse(dialog.clean.isEnabled())
+        self.assert_primary(dialog, dialog.watch)
+        self.assertTrue(dialog.played.isVisible())
+        self.assertFalse(dialog.clean.isVisible())
+        with patch('teslacam.upload_ui.webbrowser.open', return_value=True):
+            dialog.watch.click()
+            idle()
+        self.assert_primary(dialog, dialog.played)
+        self.assertIsNone(self.service.receipt(self.out.id).owner_checked_at)
         with patch.object(dialog, '_yes', return_value=True) as confirm:
             dialog.played.click()
             idle()
             self.assertIn('quality', confirm.call_args.args[1])
-        self.assertTrue(dialog.clean.isEnabled())
+        self.assertTrue(dialog.clean.isVisible())
+        self.assert_primary(dialog, dialog.done_button)
         self.assertTrue(self.out.path.exists())
         with patch.object(dialog, '_yes', return_value=False) as confirm:
             dialog.clean.click()
@@ -631,4 +725,67 @@ class DialogTests(Fixture):
             idle()
         self.assertEqual(self.trashed, [self.out.path])
         self.assertIn('receipt retained', dialog.files.currentText())
-        self.assertFalse(dialog.clean.isEnabled())
+        self.assertFalse(dialog.clean.isVisible() or dialog.played.isVisible() or dialog.bar.isVisible())
+
+    def test_uncertainty_offers_only_existing_session_or_verified_studio_recovery(self):
+        from PySide6.QtWidgets import QInputDialog
+        self.http.on_chunk = lambda result: reply(201, {}) if result.status == 201 else result
+        d = self.dialog()
+        d.upload.click()
+        self.until(lambda: not d.busy)
+        self.assertIn('unconfirmed', d.headline.text())
+        self.assert_primary(d, d.upload)
+        self.assertEqual(d.upload.text(), 'Check and resume session')
+        self.assertTrue(d.studio.isVisible() and d.recover.isVisible())
+        self.assertFalse(any(w.isVisible() for w in (d.clean, d.check, d.played, d.bar, d.privacy)))
+        self.http.on_probe = lambda: Reply(410, {})
+        d.upload.click()
+        self.until(lambda: not d.busy)
+        self.assert_primary(d, d.recover)
+        self.assertFalse(d.upload.isVisible())
+        with patch.object(QInputDialog, 'getText', return_value=(VIDEO, True)):
+            d.recover.click()
+            self.until(lambda: not d.busy)
+        self.assert_primary(d, d.check)
+        self.assertFalse(d.recover.isVisible() or d.studio.isVisible())
+        self.assertEqual(len(self.http.sessions), 1)
+
+    def test_long_paths_and_disclosures_fit_a_small_window_and_choices_stay_with_their_file(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QAbstractButton
+        path = str(self.folder / ('very-long-camera-recording-' * 8 + '.mp4'))
+        rows = [('long', path, None)]
+        with patch.object(self.service, 'library', side_effect=lambda: list(rows)):
+            d = self.dialog()
+            self.assertIn('…', d.path.text())
+            self.assertEqual(d.path.accessibleDescription(), path)
+            self.assertEqual(d.path.toolTip(), path)
+            d.title.setFocus()
+            QTest.keyClick(d, Qt.Key.Key_Tab)
+            self.assertIs(d.focusWidget(), d.privacy)
+            QTest.keyClick(d, Qt.Key.Key_Tab)
+            self.assertIs(d.focusWidget(), d.upload)
+            d.title.setText('My chosen title')
+            d.privacy.setCurrentIndex(1)
+            d.account_toggle.click()
+            d.details_toggle.click()
+            self.app.processEvents()
+            self.assertEqual(d.scroll.horizontalScrollBar().maximum(), 0)
+            for button in d.scroll.widget().findChildren(QAbstractButton):
+                if button.isVisible() and button in (*d.action_buttons, d.setup, d.sign, d.import_json, d.forget):
+                    start = button.mapTo(d.scroll.widget(), QPoint()).x()
+                    self.assertGreaterEqual(start, 0)
+                    self.assertLessEqual(start + button.width(), d.scroll.viewport().width())
+            d.resize(530, 320)
+            self.until(lambda: d.scroll.verticalScrollBar().maximum() > 0)
+            self.assertEqual(d.scroll.horizontalScrollBar().maximum(), 0)
+            rows.append(('other', str(self.out.path), None))
+            d.refresh.click()
+            self.until(lambda: not d.busy)
+            self.assertTrue(d.files.isVisible())
+            self.assertEqual(d.files.accessibleDescription(), path)
+            self.assertEqual((d.title.text(), d.privacy.currentData()), ('My chosen title', 'unlisted'))
+            d.files.setCurrentIndex(1)
+            self.assertEqual((d.title.text(), d.privacy.currentData()), ('TeslaCam recording', 'private'))
+        self.assertFalse(self.http.calls)

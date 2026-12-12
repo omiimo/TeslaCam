@@ -17,7 +17,7 @@ from threading import Event
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
-from .outputs import inside_source, open_verified
+from .outputs import export_name_matches, inside_source, open_verified
 from .youtube_auth import API_HOSTS, DesktopAccount, GoogleHTTPS, InterruptedRequest, NativeVault, UploadError
 
 
@@ -119,7 +119,7 @@ def _identity(info):
 
 def _last_path_check(output):
     path = output.path
-    if (not path.is_absolute() or '..' in path.parts or path.suffix.lower() != '.mp4'
+    if (not path.is_absolute() or '..' in path.parts or not export_name_matches(path, 'upload')
             or output.profile != 'upload' or inside_source(path, output.source_root)
             or any(unicodedata.category(c) in ('Cc', 'Cf') for c in str(path))):
         raise UploadError('Unsafe cleanup target. The copy was kept.')
@@ -221,7 +221,7 @@ class YouTube:
             out = self.store.get(export_id)
         except ValueError:
             raise UploadError('There is no matching app-created upload export.') from None
-        if (out.id != export_id or out.profile != 'upload' or out.path.suffix.lower() != '.mp4'
+        if (out.id != export_id or out.profile != 'upload' or not export_name_matches(out.path, 'upload')
                 or not out.path.is_absolute() or out.size <= 0 or out.identity[2] != out.size
                 or not re.fullmatch(r'[0-9a-f]{64}', out.digest)
                 or (receipt and (str(out.path), out.size, out.digest, json.dumps(out.identity)) !=

@@ -38,7 +38,7 @@ def mac_tools(src):
                     '--disable-shared', '--enable-static', '--disable-doc', '--disable-debug',
                     '--disable-everything', '--disable-ffplay', '--enable-ffmpeg', '--enable-ffprobe',
                     '--enable-protocol=file,pipe', '--enable-demuxer=mov,matroska',
-                    '--enable-parser=h264,hevc,aac', '--enable-decoder=h264,hevc,aac,ffv1,pcm_s16le,pcm_f32le',
+                    '--enable-parser=h264,hevc,aac', '--enable-decoder=h264,hevc,aac,ffv1,pcm_s16le,pcm_s32le,pcm_f32le',
                     '--enable-encoder=rawvideo,pcm_s16le', '--enable-muxer=null,rawvideo',
                     '--enable-filter=scale,format,aresample'], check=True, cwd=src, env=env)
     subprocess.run(['make', '-j', str(os.cpu_count() or 2), 'install'], cwd=src, check=True, env=env)

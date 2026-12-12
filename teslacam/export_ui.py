@@ -8,11 +8,13 @@ import av
 from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QProgressBar,
-    QPushButton, QVBoxLayout,
+    QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QProgressBar,
+    QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .export import Composition, Options, estimate, render
+from .outputs import MASTER_SUFFIX
+from .theme import CheckBox, fit_dialog, heading, primary
 
 
 class Signals(QObject):
@@ -36,7 +38,10 @@ class Work(QRunnable):
 
 class Preview(QLabel):
     def sizeHint(self):
-        return QSize(640, 310)
+        return QSize(520, 195)
+
+    def minimumSizeHint(self):
+        return QSize(140, 80)
 
     def paintEvent(self, event):
         pixmap = self.pixmap()
@@ -71,7 +76,7 @@ def preview_colors(samples):
 
 
 class ExportDialog(QDialog):
-    def __init__(self, timeline, position, store, parent=None):
+    def __init__(self, timeline, position, store, parent=None, *, initial_profile='mp4'):
         super().__init__(parent)
         self.timeline, self.store = timeline, store
         self.pos = position if position < timeline.duration else F(0)
@@ -84,53 +89,77 @@ class ExportDialog(QDialog):
         self.bus.finished.connect(self.job_finished)
         self.bus.update.connect(self.progress)
         self.setWindowTitle('Export recording')
-        self.setMinimumWidth(530)
-        layout = QVBoxLayout(self)
-        heading = QLabel(timeline.selection.label)
-        heading.setTextFormat(Qt.TextFormat.PlainText)
-        heading.setObjectName('heading')
-        layout.addWidget(heading)
+        page = QVBoxLayout(self)
+        page.setContentsMargins(18, 14, 18, 14)
+        page.setSpacing(8)
+        page.addWidget(heading('Export recording'))
+        selection = QLabel(timeline.selection.label)
+        selection.setTextFormat(Qt.TextFormat.PlainText)
+        selection.setWordWrap(True)
+        selection.setProperty('muted', True)
+        page.addWidget(selection)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page.addWidget(self.scroll, 1)
+        sheet = QWidget()
+        sheet.setObjectName('sheet')
+        self.scroll.setWidget(sheet)
+        layout = QVBoxLayout(sheet)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(7)
+        format_label = heading('Output format', 2)
+        layout.addWidget(format_label)
         self.profile = QComboBox()
         self.profile.setAccessibleName('Export profile')
         for label, key in [('High-quality MP4', 'mp4'), ('MP4 for YouTube', 'upload'),
-                           ('Lossless FFV1 master · Matroska', 'master')]:
+                           (f'Lossless FFV1 master (*{MASTER_SUFFIX})', 'master')]:
             self.profile.addItem(label, key)
+        self.profile.setCurrentIndex(self.profile.findData(initial_profile))
+        format_label.setBuddy(self.profile)
         layout.addWidget(self.profile)
         self.description = QLabel()
         self.description.setWordWrap(True)
         layout.addWidget(self.description)
-        row = QHBoxLayout()
-        self.audio = QCheckBox('Include front-camera audio')
-        self.location = QCheckBox('Show street, city and GPS from event metadata')
-        row.addWidget(self.audio)
-        row.addWidget(self.location)
-        layout.addLayout(row)
+        layout.addSpacing(4)
+        layout.addWidget(heading('Sound and location', 2))
+        self.audio = CheckBox('Include front-camera audio')
+        self.location = CheckBox('Include recorded street, city and GPS')
+        layout.addWidget(self.audio)
+        layout.addWidget(self.location)
+        layout.addWidget(heading('Preview at playhead', 2))
         self.picture = Preview()
         self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.picture.setMinimumHeight(120)
+        self.picture.setMinimumHeight(90)
+        self.picture.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.picture.setAccessibleName('Export preview at the current playhead')
         layout.addWidget(self.picture)
         self.detail = QLabel()
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
         self.detail.setWordWrap(True)
-        layout.addWidget(self.detail)
+        page.addWidget(self.detail)
         self.bar = QProgressBar()
         self.bar.hide()
-        layout.addWidget(self.bar)
+        page.addWidget(self.bar)
         controls = QHBoxLayout()
         controls.addStretch()
         self.cancel = QPushButton('Close')
         self.cancel.clicked.connect(self.reject)
         controls.addWidget(self.cancel)
         self.save = QPushButton('Choose destination…')
-        self.save.setObjectName('primary')
+        primary(self.save)
         self.save.clicked.connect(self.choose)
         controls.addWidget(self.save)
-        layout.addLayout(controls)
+        page.addLayout(controls)
+        self.setTabOrder(self.profile, self.audio)
+        self.setTabOrder(self.audio, self.location)
+        self.setTabOrder(self.location, self.save)
+        self.setTabOrder(self.save, self.cancel)
         self.profile.currentIndexChanged.connect(self.profile_changed)
         self.location.clicked.connect(self.refresh)
         self.audio.clicked.connect(self.refresh)
         self.profile_changed()
+        fit_dialog(self, 690, 740)
 
     def profile_changed(self):
         key = self.profile.currentData()
@@ -139,11 +168,11 @@ class ExportDialog(QDialog):
         self.audio.setEnabled(key != 'master')
         self.location.setEnabled(key != 'master')
         self.description.setText({
-            'master': 'Exact decoded pixels, source timing and front audio for supported inputs. '
-                      'No labels or borders. Unsupported timing or color is refused, not converted.',
-            'mp4': 'Native-size camera tiles in a compressed H.264 MP4. No separate master is needed.',
-            'upload': 'Prepare a local copy first. YouTube visibility defaults to Private. '
-                      'Nothing is uploaded here. Details already filmed by a camera remain visible.',
+            'master': 'An archive, not an upload copy. FFV1 preserves decoded pixels, exact camera timing '
+                      'and original front PCM, including 24 and 36 fps. No labels or borders.',
+            'mp4': 'An H.264 viewing copy at native camera sizes. Compressed, not lossless.',
+            'upload': 'A local H.264 copy for a later Private upload. Nothing is sent now. '
+                      'Details already filmed by a camera stay visible.',
         }[key])
         self.refresh()
 
@@ -162,13 +191,15 @@ class ExportDialog(QDialog):
         sound = ('included' if any(t.audio and t.rec.camera == 'front' for t in self.timeline.tracks)
                  else 'not recorded') if opts.audio else 'muted'
         l = self.timeline.layout
-        self.detail.setText(f'{l.width} × {l.height} px   ·   Front audio: {sound}   ·   App-added location: {loc}'
-                            f'\nEstimated space: {estimate(self.timeline, opts)/1024**2:,.0f} MiB (content dependent).')
+        size = max(1, round(estimate(self.timeline, opts)/1024**2))
+        self.detail.setText(f'{l.width} × {l.height} px  ·  Front audio: {sound}  ·  Location: {loc}\n'
+                            f'Choose a new file outside your recordings. Estimated space: {size:,} MiB.')
 
     def choose(self):
         opts = self.options()
-        ext = '.mkv' if opts.profile == 'master' else '.mp4'
-        name = f'TeslaCam-{self.timeline.selection.name}-{opts.profile}{ext}'
+        ext = MASTER_SUFFIX if opts.profile == 'master' else '.mp4'
+        name = (f'TeslaCam-{self.timeline.selection.name}{ext}' if opts.profile == 'master' else
+                f'TeslaCam-{self.timeline.selection.name}-{opts.profile}{ext}')
         path, _ = QFileDialog.getSaveFileName(self, 'Choose a new file outside your recordings',
                                               name, f'Video (*{ext})',
                                               options=QFileDialog.Option.DontConfirmOverwrite)
@@ -197,7 +228,7 @@ class ExportDialog(QDialog):
 
     def progress(self, token, stage, value):
         if token == self.token:
-            self.detail.setText(stage)
+            self.detail.setText(f'{stage} · {value}%')
             self.bar.setValue(value)
 
     def job_finished(self, token, result, error):
@@ -223,6 +254,10 @@ class ExportDialog(QDialog):
             self.save.setEnabled(True)
         else:
             self.output = result
+            self.save.hide()
+            self.cancel.setText('Done')
+            primary(self.cancel)
+            self.cancel.setFocus()
             self.detail.setText(f'Validated and saved: {result.path}' +
                                 ('\nOpen YouTube uploads to sign in and transfer this copy.'
                                  if result.profile == 'upload' else ''))

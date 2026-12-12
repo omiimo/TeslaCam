@@ -2,6 +2,7 @@ import os
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from fractions import Fraction as F
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from teslacam.layout import CAMERAS
 from teslacam.outputs import Store, open_verified
 from teslacam.timeline import Timeline
 from tests.media import STAMP, clip, desktop_test_app
+from tests.master_oracle import verify_master
 
 
 class ExportTests(unittest.TestCase):
@@ -34,32 +36,27 @@ class ExportTests(unittest.TestCase):
         return Timeline(discover(self.source).selections()[0])
 
     def test_lossless_decode_every_original_sample_mixed_timing_and_audio(self):
-        front = clip(self.folder, size=(192, 128), rate=25, audio=True)
-        back = clip(self.folder, camera='back', rate=20, start=.2, duration=.6)
-        later = clip(self.folder, '2030-04-15_09-30-05', camera='left_pillar', rate=10)
+        clip(self.folder, size=(192, 128), rate=24, audio=True, stereo=True)
+        clip(self.folder, camera='back', rate=36, start=.25, duration=.5)
+        clip(self.folder, camera='left_repeater', rate=30, duration=.6)
+        clip(self.folder, '2030-04-15_09-30-05', camera='front', rate=36,
+             duration=float(F(37, 36)), audio=True, stereo=True)
+        clip(self.folder, '2030-04-15_09-30-05', camera='left_pillar', rate=24, duration=.5)
         tl = self.timeline()
-        result = render(tl, self.root/'important.mkv', Options('master'), self.store)
+        result = render(tl, self.root/'important.master.mp4', Options('master'), self.store)
         self.assertFalse(self.store.uploads())
-        with av.open(str(result.path)) as output:
-            frames = {f.pts * f.time_base: f for f in output.decode(video=0)}
-        for cam, path, shift in [('front', front, 0), ('back', back, 0), ('left_pillar', later, 1)]:
-            with av.open(str(path)) as source:
-                for f in source.decode(video=0):
-                    target = frames[shift + f.pts*f.time_base]
-                    tile = tl.layout.tile(cam, f.width, f.height)
-                    for i in range(3):
-                        x, y = tile.x >> bool(i), tile.y >> bool(i)
-                        original = plane_view(f, i)
-                        actual = plane_view(target, i)[y:y+original.shape[0], x:x+original.shape[1]]
-                        np.testing.assert_array_equal(original, actual)
-        # A missing rear interval must not hold its last frame.
-        tile = tl.layout.tile('back', 96, 64)
-        self.assertTrue(np.all(plane_view(frames[F(4, 5)], 0)[tile.y:tile.y+64, tile.x:tile.x+96] == 16))
-        with av.open(str(front)) as src, av.open(str(result.path)) as out:
-            a = np.concatenate([f.to_ndarray().ravel() for f in src.decode(audio=0)])[:48000]
-            b = np.concatenate([f.to_ndarray().ravel() for f in out.decode(audio=0)])
-            np.testing.assert_array_equal(a, b[:48000])
-            self.assertTrue(np.all(b[48000:] == 0))
+        with self.assertRaisesRegex(ValueError, 'registered upload'), open_verified(replace(result, profile='upload')):
+            pass
+        self.assertEqual(verify_master(self, tl, result.path)[1:], (F(73, 36), 97333))
+
+    def test_exact_native_rates_and_fractional_final_samples(self):
+        for rate, frames, expected_audio in [(24, 25, 50000), (36, 37, 49333), (36, 38, 50667)]:
+            with self.subTest(rate=rate, frames=frames):
+                folder = self.source / str(frames) / 'SavedClips' / STAMP
+                clip(folder, rate=rate, duration=float(F(frames, rate)), audio=True, stereo=rate == 24)
+                tl = Timeline(discover(folder).selections()[0])
+                out = render(tl, self.root/f'{frames}.master.mp4', Options('master'), self.store)
+                self.assertEqual(verify_master(self, tl, out.path), (frames, F(frames, rate), expected_audio))
 
     def test_upload_privacy_default_pixels_duration_location_and_provenance(self):
         clip(self.folder, rate=36, audio=True)
@@ -76,6 +73,10 @@ class ExportTests(unittest.TestCase):
             render(tl, path, Options(), self.store)
         with self.assertRaisesRegex(ValueError, 'outside'):
             render(tl, self.folder/'upload.mp4', Options(), self.store)
+        with self.assertRaisesRegex(ValueError, 'reserved'):
+            render(tl, self.root/'protected.master.mp4', Options('upload'), self.store)
+        with self.assertRaisesRegex(ValueError, 'reserved'):
+            render(tl, self.root/'misleading.mp4', Options('master'), self.store)
         path.write_bytes(b'changed')
         with self.assertRaises(ValueError), open_verified(receipt):
             pass
@@ -83,7 +84,7 @@ class ExportTests(unittest.TestCase):
     def test_master_preserves_audio_grid_independent_of_camera_boundaries(self):
         front = clip(self.folder, rate=8, audio=True, audio_rate=44100)
         clip(self.folder, camera='left_pillar', rate=25)
-        output = render(self.timeline(), self.root/'native-audio.mkv', Options('master'), self.store)
+        output = render(self.timeline(), self.root/'native-audio.master.mp4', Options('master'), self.store)
         with av.open(str(front)) as src, av.open(str(output.path)) as master:
             wanted = np.concatenate([f.to_ndarray().ravel() for f in src.decode(audio=0)])[:44100]
             got, samples = [], 0
@@ -94,17 +95,17 @@ class ExportTests(unittest.TestCase):
             np.testing.assert_array_equal(wanted, np.concatenate(got))
 
     def test_cancel_and_unsupported_master_never_publish(self):
-        clip(self.folder, rate=24)
+        clip(self.folder, rate=36, duration=float(F(4, 36)))
+        clip(self.folder, '2030-04-15_09-30-05', rate=24, audio=True)
         tl = self.timeline()
-        with self.assertRaisesRegex(ValueError, '1 ms'):
-            render(tl, self.root/'not-rounded.mkv', Options('master'), self.store)
+        with self.assertRaisesRegex(ValueError, 'fractional sample'):
+            render(tl, self.root/'not-rounded.master.mp4', Options('master'), self.store)
         def cancel_on_frame(progress):
             if progress.stage.startswith('Rendering'):
                 raise InterruptedError('Cancelled')
         with self.assertRaises(InterruptedError):
             render(tl, self.root/'cancelled.mp4', Options(), self.store, cancel_on_frame)
         self.assertFalse(list(self.root.glob('*.partial')))
-        self.assertFalse(list(self.root.glob('*.mkv')))
         self.assertFalse(list(self.root.glob('*.mp4')))
 
     def test_day_panels_change_by_event_and_privacy_switches(self):
@@ -136,9 +137,8 @@ class ExportTests(unittest.TestCase):
             for cam in ('back', 'left_repeater', 'right_repeater'):
                 clip(self.folder, camera=cam, size=(1448, 938), rate=24)
         tl = self.timeline()
-        dialog = ExportDialog(tl, F(1, 2), self.store)
+        dialog = ExportDialog(tl, F(1, 2), self.store, initial_profile='upload')
         dialog.show()
-        dialog.profile.setCurrentIndex(1)
         def wait(predicate):
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
@@ -165,12 +165,16 @@ class ExportTests(unittest.TestCase):
     def test_six_native_sources_to_full_size_mp4_and_master(self):
         for i, cam in enumerate(CAMERAS):
             clip(self.folder, camera=cam, size=(1448, 938) if i else (2896, 1876),
-                 rate=20 if i % 2 else 25, duration=.4, audio=not i)
+                 rate=(36, 24, 30)[i % 3], duration=.5, audio=not i)
+        clip(self.folder, '2030-04-15_09-30-03', camera='front', size=(2896, 1876),
+             rate=24, duration=float(F(5, 24)), audio=True)
         tl = self.timeline()
-        for opts, ext in [(Options('upload'), '.mp4'), (Options('master'), '.mkv')]:
+        for opts, ext in [(Options('upload'), '.mp4'), (Options('master'), '.master.mp4')]:
             output = render(tl, self.root/('composite' + ext), opts, self.store)
             with av.open(str(output.path)) as src:
                 v = src.streams.video[0]
                 self.assertEqual((v.width, v.height), (5792, 2814))
                 self.assertEqual(bool(src.streams.audio), opts.profile == 'master')
                 self.assertGreater(len(list(src.demux(v))), 10)
+            if opts.profile == 'master':
+                self.assertEqual(verify_master(self, tl, output.path)[1:], (F(17, 24), 34000))
