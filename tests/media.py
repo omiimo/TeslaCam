@@ -1,21 +1,35 @@
 """Entirely generated inputs. Never point tests at a user's TeslaCam drive."""
 
+import os
 import subprocess
+import sys
+from pathlib import Path
 
 from teslacam.layout import CAMERAS
 
 STAMP = '2030-04-15_09-30-00'
 
 
+def desktop_test_app():
+    from teslacam.watch import application
+    if sys.platform == 'win32' and os.environ.get('QT_QPA_PLATFORM') == 'offscreen':
+        os.environ.setdefault('QT_QPA_FONTDIR', str(Path(os.environ['WINDIR']) / 'Fonts'))
+    app = application()
+    if sys.platform == 'win32' and app.platformName() == 'offscreen':
+        from PySide6.QtGui import QFont
+        app.setFont(QFont('Segoe UI', 10))
+    return app
+
+
 def clip(folder, stamp=STAMP, camera='front', *, size=(96, 64), rate=24,
-         duration=1, audio=False, start=0, flash=True, color=None):
+         duration=1, audio=False, start=0, flash=True, color=None, audio_rate=48000):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f'{stamp}-{camera}.mp4'
     source = f'testsrc2=size={size[0]}x{size[1]}:rate={rate}' if not color else (
         f'color={color}:size={size[0]}x{size[1]}:rate={rate}')
     cmd = ['ffmpeg', '-v', 'error', '-nostdin', '-n', '-f', 'lavfi', '-i', source]
     if audio:
-        cmd += ['-f', 'lavfi', '-i', 'sine=frequency=523.25:sample_rate=48000',
+        cmd += ['-f', 'lavfi', '-i', f'sine=frequency=523.25:sample_rate={audio_rate}',
                 '-af', "volume='if(between(t,0.5,0.75),1,0)':eval=frame",
                 '-c:a', 'aac']
     if flash:

@@ -14,7 +14,7 @@ from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
 from .decode import AudioCursor, RATE, VideoCursor
 from .layout import CAMERAS
 
-MEDIA_ERRORS = (OSError, ValueError, av.FFmpegError)
+MEDIA_ERRORS = (OSError, ValueError, RuntimeError, OverflowError, av.FFmpegError)
 
 
 @dataclass
@@ -250,7 +250,13 @@ class Transport:
             return self.current
         elapsed = (F(self.sink.processedUSecs(), 1_000_000) if self.device is not None
                    else F(round((self.now() - self.started) * 1_000_000), 1_000_000))
-        wanted = self.anchor + elapsed
+        wanted = self.anchor + max(F(0), elapsed)
+        if self.device is not None and self.sink.state() == QAudio.State.IdleState:
+            tail = self.frames[-1] if self.frames else self.current
+            # The PCM clock has whole samples; a VFR boundary can fall between
+            # two of them. Do not deadlock at the end of a drained device buffer.
+            if self.sent == round(tail.until * RATE) and abs(wanted-tail.until) < F(2, RATE):
+                wanted = tail.until
         while self.frames and self.frames[0].media <= wanted:
             self.current = self.frames.popleft()
         if wanted >= self.current.until:

@@ -34,7 +34,7 @@ class LoadJob(QRunnable):
     def run(self):
         try:
             result = self.operation()
-        except (*MEDIA_ERRORS, InterruptedError) as exc:
+        except MEDIA_ERRORS as exc:
             self.signals.result.emit(self.token, None, str(exc))
         else:
             self.signals.result.emit(self.token, result, '')
@@ -218,7 +218,7 @@ class Window(QMainWindow):
     def open_folder(self, path):
         self.catalog = None
         self.library.clear()
-        self.load('Reading recording folders…', lambda: discover(path))
+        self.load('Reading recording folders…', lambda check: discover(path, check))
 
     def retire(self):
         self.abort.set()
@@ -234,23 +234,20 @@ class Window(QMainWindow):
         self.retire()
         self.screen.message, self.screen.detail = message, ''
         self.status.setText(message)
-        self.pool.start(LoadJob(self.signals, self.token, operation))
+        cancel = self.abort
+
+        def check():
+            if cancel.is_set():
+                raise InterruptedError('Selection changed.')
+        self.pool.clear()
+        self.pool.start(LoadJob(self.signals, self.token, lambda: operation(check)))
 
     def selected(self):
         item = self.library.currentItem()
         selection = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         if selection:
             self.heading.setText(selection.label)
-            cancel = Event()
-
-            def index():
-                def check():
-                    if cancel.is_set():
-                        raise InterruptedError('Selection changed.')
-                return Timeline(selection, check)
-
-            self.load('Reading camera timestamps…', index)
-            self.abort = cancel
+            self.load('Reading camera timestamps…', lambda check: Timeline(selection, check))
 
     def loaded(self, token, result, error):
         if token != self.token:
@@ -268,11 +265,12 @@ class Window(QMainWindow):
             for s in selections:
                 if s.source not in sources:
                     sources[s.source] = QTreeWidgetItem(self.library, [s.source])
+                    sources[s.source].setFlags(sources[s.source].flags() & ~Qt.ItemFlag.ItemIsSelectable)
                 if s.kind == 'Day':
                     item = QTreeWidgetItem(sources[s.source], [s.name + ' · Full day'])
                     days[s.source, s.name] = item
                 else:
-                    date = min(r.stamp for r in s.files).date().isoformat()
+                    date = min(day for r in s.files for day in r.days)
                     label = s.name.partition('_')[2].replace('-', ':') or s.name
                     item = QTreeWidgetItem(days[s.source, date], [label])
                     first = first or item
@@ -399,5 +397,6 @@ def application():
     app.setApplicationName('TeslaCam')
     app.setOrganizationName('TeslaCam Desktop')
     app.setStyle('Fusion')
+    app.setPalette(app.style().standardPalette())
     app.setStyleSheet(STYLE)
     return app

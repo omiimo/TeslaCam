@@ -10,22 +10,22 @@ import numpy as np
 
 from teslacam.catalog import discover
 from teslacam.export import Options, plane_view, render
+from teslacam.layout import CAMERAS
 from teslacam.outputs import Store, open_verified
 from teslacam.timeline import Timeline
-from teslacam.watch import application
-from tests.media import STAMP, clip
+from tests.media import STAMP, clip, desktop_test_app
 
 
 class ExportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-        cls.app = application()
+        cls.app = desktop_test_app()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.source = self.root / 'recordings'
         self.folder = self.source / 'SavedClips' / STAMP
         self.store = Store(self.root / 'state' / 'desktop.db')
@@ -80,6 +80,19 @@ class ExportTests(unittest.TestCase):
         with self.assertRaises(ValueError), open_verified(receipt):
             pass
 
+    def test_master_preserves_audio_grid_independent_of_camera_boundaries(self):
+        front = clip(self.folder, rate=8, audio=True, audio_rate=44100)
+        clip(self.folder, camera='left_pillar', rate=25)
+        output = render(self.timeline(), self.root/'native-audio.mkv', Options('master'), self.store)
+        with av.open(str(front)) as src, av.open(str(output.path)) as master:
+            wanted = np.concatenate([f.to_ndarray().ravel() for f in src.decode(audio=0)])[:44100]
+            got, samples = [], 0
+            for block in master.decode(audio=0):
+                self.assertEqual(block.pts*block.time_base, F(samples, 44100))
+                samples += block.samples
+                got.append(block.to_ndarray().ravel())
+            np.testing.assert_array_equal(wanted, np.concatenate(got))
+
     def test_cancel_and_unsupported_master_never_publish(self):
         clip(self.folder, rate=24)
         tl = self.timeline()
@@ -117,9 +130,14 @@ class ExportTests(unittest.TestCase):
 
     def test_prepare_upload_dialog_previews_and_renders_without_google(self):
         from teslacam.export_ui import ExportDialog
-        clip(self.folder, size=(192, 128), rate=24, audio=True)
+        capture = os.environ.get('TESLACAM_EXPORT_SCREENSHOT')
+        clip(self.folder, size=(2896, 1876) if capture else (192, 128), rate=24, audio=True)
+        if capture:
+            for cam in ('back', 'left_repeater', 'right_repeater'):
+                clip(self.folder, camera=cam, size=(1448, 938), rate=24)
         tl = self.timeline()
         dialog = ExportDialog(tl, F(1, 2), self.store)
+        dialog.show()
         dialog.profile.setCurrentIndex(1)
         def wait(predicate):
             deadline = time.monotonic() + 8
@@ -134,8 +152,25 @@ class ExportTests(unittest.TestCase):
             self.assertFalse(dialog.picture.pixmap().isNull())
             self.assertEqual(dialog.options(), Options('upload'))
             self.assertFalse(dialog.options().audio or dialog.options().location)
+            if capture:
+                dialog.adjustSize()
+                self.assertTrue(dialog.grab().save(capture))
             dialog.start(self.root/'private.mp4', dialog.options())
             wait(lambda: not dialog.busy)
             self.assertEqual(dialog.output.id, self.store.uploads()[0].id)
         finally:
             dialog.reject()
+
+    @unittest.skipUnless(os.environ.get('TESLACAM_NATIVE_TEST'), 'native workload opt-in')
+    def test_six_native_sources_to_full_size_mp4_and_master(self):
+        for i, cam in enumerate(CAMERAS):
+            clip(self.folder, camera=cam, size=(1448, 938) if i else (2896, 1876),
+                 rate=20 if i % 2 else 25, duration=.4, audio=not i)
+        tl = self.timeline()
+        for opts, ext in [(Options('upload'), '.mp4'), (Options('master'), '.mkv')]:
+            output = render(tl, self.root/('composite' + ext), opts, self.store)
+            with av.open(str(output.path)) as src:
+                v = src.streams.video[0]
+                self.assertEqual((v.width, v.height), (5792, 2814))
+                self.assertEqual(bool(src.streams.audio), opts.profile == 'master')
+                self.assertGreater(len(list(src.demux(v))), 10)

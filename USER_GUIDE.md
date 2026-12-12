@@ -1,6 +1,8 @@
 # Tesla Dashcam Composer - User Guide
 
-Combine all 6 Tesla camera angles into a single composite video, at **full native resolution** with **GPU acceleration** support.
+This guide covers the legacy CLI. For standalone Watch, native-size export and private YouTube uploads, see the [desktop guide](DESKTOP_GUIDE.md).
+
+Combine six Tesla camera angles into a single fixed-layout composite video, with optional **GPU acceleration**.
 
 **Cross-platform**: runs on Windows (NVIDIA NVENC) and macOS (Apple VideoToolbox). Automatically tracks processed videos and generates detailed reports.
 
@@ -39,7 +41,7 @@ Your Tesla saves dashcam footage as separate video files per camera per minute. 
 - **Back camera** centered at native 1448x938 in bottom center area
 - **Event Info panel** (bottom-left) shows event name, time, reason, clip count
 - **Location panel** (bottom-right) shows street, city, GPS coordinates
-- **All cameras at native resolution** - zero quality loss
+- **Fixed target geometry** - matches the sizes above; other sources are scaled, and default MP4 encoding is lossy
 - **Audio** from front camera (the only camera with a microphone)
 - **36 fps** (default, configurable via `--fps`; normalized for proper playback speed)
 
@@ -222,13 +224,13 @@ ComposedVideos/{source}/{YYYY-MM-DD}/Tesla_Dashcam_{label}.mp4
 
 | Value  | Quality               | File Size | Notes                     |
 | ------ | --------------------- | --------- | ------------------------- |
-| 0      | Lossless              | Enormous  | Archival only             |
-| **18** | **Visually lossless** | **Large** | **Default - recommended** |
+| 0      | Highest               | Enormous  | Filters still change pixels; not a source archive |
+| **18** | **High quality**      | **Large** | **Default, lossy** |
 | 23     | Very good             | Moderate  | Good balance              |
 | 28     | Good                  | Smaller   | Save disk space           |
 | 35     | Noticeable loss       | Small     | Preview only              |
 
-> The default is **18** (visually lossless). Use `--crf 23` or higher if disk space is a concern.
+> The default is **18** (high quality, not lossless). Use `--crf 23` or higher if disk space is a concern.
 
 ---
 
@@ -579,7 +581,7 @@ The script looks for Arial or Helvetica in standard macOS font locations. If tex
 - **`--mode event`** is the default and most useful for reviewing incidents
 - **`--mode day`** is convenient for a drive-day summary
 - **Always use `--gpu`** if you have an NVIDIA GPU (Windows) or Apple Silicon (macOS)
-- **CRF 18** (default) is visually lossless but produces large files - use 23 for a good balance
+- **CRF 18** (default) is lossy and produces large files - use 23 for a smaller copy
 - **Already-processed events are skipped automatically** - safe to re-run the same command
 - **Use `--force`** to re-process everything, even if already tracked as completed
 - **Check the report** in `ComposedVideos/processing_report.md` for session details and performance stats

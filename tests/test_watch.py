@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import time
 import unittest
@@ -8,10 +7,10 @@ from pathlib import Path
 
 from teslacam.catalog import discover
 from teslacam.decode import RATE
-from teslacam.player import DecodeQueue, Picture
+from teslacam.player import DecodeQueue, Picture, Transport
 from teslacam.timeline import Timeline
-from teslacam.watch import Window, application
-from tests.media import STAMP, clip, six
+from teslacam.watch import Window
+from tests.media import STAMP, clip, desktop_test_app, six
 
 
 def wait_frame(queue):
@@ -27,12 +26,7 @@ def wait_frame(queue):
 class WatchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if sys.platform == 'win32' and os.environ.get('QT_QPA_PLATFORM') == 'offscreen':
-            os.environ.setdefault('QT_QPA_FONTDIR', str(Path(os.environ['WINDIR']) / 'Fonts'))
-        cls.app = application()
-        if sys.platform == 'win32' and cls.app.platformName() == 'offscreen':
-            from PySide6.QtGui import QFont
-            cls.app.setFont(QFont('Segoe UI', 10))
+        cls.app = desktop_test_app()
 
     def test_native_mixed_rate_flash_audio_seeks_missing_and_transitions(self):
         native = bool(os.environ.get('TESLACAM_NATIVE_TEST'))
@@ -63,7 +57,8 @@ class WatchTests(unittest.TestCase):
                         self.assertLess(frame.wall - picture.wall_pts, end - picture.wall_pts)
                         peak = max(peak, frame.wall - picture.wall_pts)
                         if F(1, 2) <= frame.wall <= F(7, 10):
-                            self.assertGreater(picture.image.pixelColor(5, 5).red(), 235)
+                            color = picture.image.pixelColor(5, 5)
+                            self.assertGreater(min(color.red(), color.green(), color.blue()), 235)
                     if F(55, 100) <= frame.media < F(7, 10):
                         beep += max(memoryview(frame.pcm).cast('h'), default=0)
                     if F(1, 10) <= frame.media < F(4, 10):
@@ -85,6 +80,52 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(before, {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in folder.iterdir()})
             if native:
                 self.assertLess(elapsed, 2, 'Native-size lookahead cannot keep up on this host.')
+
+    def test_media_clock_freezes_all_lanes_during_starvation_and_resumes_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)/'RecentClips'
+            clip(folder, camera='front', rate=24)
+            clip(folder, camera='back', rate=36)
+            clip(folder, '2030-04-15_09-30-10', camera='left_pillar', rate=30)
+            tl = Timeline(discover(tmp).selections()[0])
+            now = [0.]
+            t = Transport(tl, 840, now=lambda: now[0])
+            try:
+                t.toggle()
+                deadline = time.monotonic() + 8
+                while not t.running:
+                    self.assertLess(time.monotonic(), deadline)
+                    t.tick()
+                    time.sleep(.002)
+                take = t.decoder.take
+                t.decoder.take = lambda: None
+                now[0] += 2
+                self.assertIsNone(t.tick())
+                frozen = t.position
+                now[0] += 10
+                self.assertIsNone(t.tick())
+                self.assertEqual(t.position, frozen)
+                self.assertFalse(t.running)
+                t.decoder.take = take
+                saw_gap = False
+                while t.playing:
+                    self.assertLess(time.monotonic(), deadline)
+                    frame = t.tick()
+                    if frame and t.running:
+                        seg, wall = tl.locate(t.position)
+                        for cam, pic in frame.tiles.items():
+                            tr = seg.active[cam]
+                            tick, _ = tr.sample(wall)
+                            self.assertEqual(pic.wall_pts, tr.offset + tick*tr.base)
+                        if wall >= 10:
+                            self.assertEqual(set(frame.tiles), {'left_pillar'})
+                            saw_gap = True
+                    now[0] += .008
+                    time.sleep(.001)
+                self.assertTrue(saw_gap)
+                self.assertEqual(t.position, tl.duration)
+            finally:
+                t.close()
 
     def test_window_real_controls_and_synthetic_preview(self):
         def until(predicate):

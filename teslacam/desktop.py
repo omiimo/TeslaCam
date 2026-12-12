@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
-from .outputs import Store, protected_root
+from .outputs import Store, inside_source, protected_root
 from .watch import Window
 
 
@@ -26,7 +26,7 @@ class DesktopWindow(Window):
 
     def store(self):
         directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
-        if self.catalog and directory.resolve().is_relative_to(protected_root(self.catalog.root)):
+        if self.catalog and inside_source(directory.resolve(), protected_root(self.catalog.root)):
             raise ValueError('Desktop state is on the selected input drive. Choose a copied recording folder.')
         return Store(directory / 'desktop.sqlite3')
 

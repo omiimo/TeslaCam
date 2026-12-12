@@ -2,8 +2,11 @@
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
+
+import av
 
 from .layout import SOURCE_FOLDERS
 from .names import FILE, FOLDER
@@ -16,6 +19,7 @@ class Recording:
     camera: str
     source: str
     event: str
+    days: tuple[str, ...]
 
 
 @dataclass
@@ -42,13 +46,34 @@ class Catalog:
     def selections(self):
         groups = {}
         for rec in self.files:
-            for kind, name in [('Day', rec.stamp.date().isoformat()), ('Event', rec.event)]:
+            for kind, name in [('Event', rec.event), *(('Day', day) for day in rec.days)]:
                 groups.setdefault((rec.source, kind, name), []).append(rec)
         return [Selection(self.root, s, n, k, tuple(files), self.metadata)
                 for (s, k, n), files in sorted(groups.items())]
 
 
-def discover(folder):
+def recording_days(path, stamp):
+    """Only headers here; build the sample index for the selected recordings later."""
+    try:
+        with av.open(str(path), 'r') as src:
+            if not src.streams.video:
+                raise ValueError('no video')
+            v = src.streams.video[0]
+            if v.duration is None or v.duration <= 0:
+                raise ValueError('unknown duration')
+            midnight = stamp.replace(hour=0, minute=0, second=0)
+            a = (stamp-midnight).seconds + (v.start_time or 0)*Fraction(v.time_base)
+            b = a + v.duration*Fraction(v.time_base)
+            first, last = a//86400, -(-b//86400)-1
+            if last - first > 366:
+                raise ValueError('invalid dashcam clip duration')
+            return tuple((midnight + timedelta(days=i)).date().isoformat() for i in range(first, last+1))
+    except (OSError, av.FFmpegError, ValueError, OverflowError):
+        # Keep damaged clips selectable: indexing reports the specific media error.
+        return (stamp.date().isoformat(),)
+
+
+def discover(folder, check=lambda: None):
     root = Path(folder).resolve(strict=True)
     if not root.is_dir():
         raise ValueError('Choose a drive or recording folder, not a file.')
@@ -63,6 +88,7 @@ def discover(folder):
             result.warnings.append(f'{path.name}: {exc.strerror}')
             return
         for entry in entries:
+            check()
             if entry.is_symlink() or entry.is_junction():
                 continue
             match = FILE.fullmatch(entry.name)
@@ -74,7 +100,8 @@ def discover(folder):
                     continue
                 # Flat RecentClips have no event folder; each timestamp is selectable.
                 event = path.name if FOLDER.fullmatch(path.name) else match[1]
-                result.files.append(Recording(entry, stamp, match[2].lower(), source, event))
+                result.files.append(Recording(entry, stamp, match[2].lower(), source, event,
+                                              recording_days(entry, stamp)))
             elif FOLDER.fullmatch(entry.name) and entry.is_dir():
                 visit(entry, source)
             elif entry.name == 'event.json':

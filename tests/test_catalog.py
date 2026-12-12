@@ -10,6 +10,20 @@ from tests.media import STAMP, clip
 
 
 class CatalogTests(unittest.TestCase):
+    def test_calendar_days_split_a_cross_midnight_event_without_losing_its_tail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stamp = '2030-04-15_23-59-59'
+            clip(Path(tmp)/'SavedClips'/stamp, stamp, duration=2, rate=25)
+            views = {s.name: Timeline(s) for s in discover(tmp).selections()}
+            self.assertEqual(views[stamp].duration, 2)
+            self.assertEqual(views['2030-04-15'].duration, 1)
+            latter = views['2030-04-16']
+            self.assertEqual(latter.duration, 1)
+            _, wall, samples, _ = latter.samples(0)
+            tr, tick = samples['front']
+            self.assertEqual(wall, tick*tr.base)
+            self.assertEqual(latter.datetime_at(wall).isoformat(), '2030-04-16T00:00:00')
+
     def test_partial_sources_event_days_offsets_and_gaps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'TeslaCam'

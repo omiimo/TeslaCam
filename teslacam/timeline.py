@@ -4,7 +4,7 @@ from array import array
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from fractions import Fraction as F
 from itertools import groupby
 
@@ -105,6 +105,8 @@ class Timeline:
         self.tracks = []
         sizes, events = {}, []
         groups = defaultdict(list)
+        day_start = ((datetime.fromisoformat(selection.name) - self.origin) // timedelta(seconds=1)
+                     if selection.kind == 'Day' else None)
         for rec in selection.files:
             check()
             offset = F((rec.stamp - self.origin) // timedelta(seconds=1))
@@ -122,7 +124,10 @@ class Timeline:
                 ranges = tr.ranges or [(min((a for a, _ in good), default=offset),
                                         max((b for _, b in good), default=offset + 1))]
                 for a, b in ranges:
-                    events.extend([(a, 1, tr), (b, 0, tr)])
+                    if day_start is not None:
+                        a, b = max(a, day_start), min(b, day_start+86400)
+                    if a < b:
+                        events.extend([(F(a), 1, tr), (F(b), 0, tr)])
         self.layout = Layout(sizes or {'front': (2896, 1876)})
         self.segments, self.gaps = [], []
         self.duration = F(0)
@@ -147,6 +152,8 @@ class Timeline:
                     lane.remove(tr)
             last = wall
         self.starts = [s.media for s in self.segments]
+        if not self.segments:
+            raise ValueError('No camera samples remain in this calendar day.')
 
     def locate(self, media):
         if not 0 <= media < self.duration:

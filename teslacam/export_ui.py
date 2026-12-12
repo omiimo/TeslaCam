@@ -5,8 +5,8 @@ from pathlib import Path
 from threading import Event
 
 import av
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QProgressBar,
     QPushButton, QVBoxLayout,
@@ -32,6 +32,22 @@ class Work(QRunnable):
             self.bus.finished.emit(self.token, None, str(exc))
         else:
             self.bus.finished.emit(self.token, result, '')
+
+
+class Preview(QLabel):
+    def sizeHint(self):
+        return QSize(640, 310)
+
+    def paintEvent(self, event):
+        pixmap = self.pixmap()
+        if pixmap.isNull():
+            return super().paintEvent(event)
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor('#10171b'))
+        box = QRect(self.rect().topLeft(), pixmap.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio))
+        box.moveCenter(self.rect().center())
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawPixmap(box, pixmap)
 
 
 def preview(timeline, media, opts):
@@ -89,7 +105,7 @@ class ExportDialog(QDialog):
         row.addWidget(self.audio)
         row.addWidget(self.location)
         layout.addLayout(row)
-        self.picture = QLabel()
+        self.picture = Preview()
         self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.picture.setMinimumHeight(120)
         self.picture.setAccessibleName('Export preview at the current playhead')

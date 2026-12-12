@@ -1,6 +1,7 @@
 """Source-resolution exports on the union of source sample times, not a screen capture."""
 
 import hashlib
+import json
 import math
 import os
 import shutil
@@ -17,7 +18,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter
 
 from .decode import AudioCursor, RATE, VideoCursor
 from .layout import CAMERAS
-from .outputs import digest_file, protected_root, publish_new, safe_destination
+from .outputs import digest_file, inside_source, protected_root, publish_new, safe_destination
 from .timeline import file_identity
 
 
@@ -163,7 +164,12 @@ class OriginalPCM:
         if self.track is not tr:
             self.close()
             self.src = av.open(str(tr.rec.path))
-            self.frames = self.src.decode(audio=0)
+            stream = self.src.streams.audio[0]
+            self.bounds = (stream.start_time * stream.time_base * self.rate,
+                           (stream.start_time+stream.duration) * stream.time_base * self.rate)
+            if any(bound.denominator != 1 for bound in self.bounds):
+                raise ValueError('Master audio edit boundaries are not on its original sample grid.')
+            self.frames = self.src.decode(stream)
             self.track = tr
         local *= self.rate
         if local.denominator != 1:
@@ -185,7 +191,7 @@ class OriginalPCM:
                 self.block = int(sample), arr
             a, arr = self.block
             b = a + len(arr)
-            lo, hi = max(start, a), min(start + count, b)
+            lo, hi = max(start, a, int(self.bounds[0])), min(start + count, b, int(self.bounds[1]))
             if lo < hi:
                 data[lo-start:hi-start] = arr[lo-a:hi-a]
             if b > start + count:
@@ -194,12 +200,13 @@ class OriginalPCM:
         return data.tobytes()
 
 
-def formats(tl, opts):
+def formats(tl, opts, check):
     master = opts.profile == 'master'
     colors, audio = set(), set()
     if tl.overlaps and master:
         raise ValueError('Overlapping recordings cannot both occupy a master tile. Export an event instead.')
     for tr in tl.tracks:
+        check()
         if tr.error:
             if master:
                 raise ValueError(f'Cannot preserve an unreadable source: {tr.error}')
@@ -244,6 +251,42 @@ def checked_tick(t, base):
     return int(tick)
 
 
+class AudioPackets:
+    """Keep PCM packet starts exact on both the sample grid and Matroska's clock."""
+
+    def __init__(self, stream, spec, master, mux):
+        self.stream, self.mux = stream, mux
+        self.rate, self.layout, self.fmt = spec
+        self.stride = av.AudioFormat(self.fmt).bytes * len(av.AudioLayout(self.layout).channels)
+        quantum = self.rate // math.gcd(self.rate, 1000)
+        self.chunk = self.stride * quantum * max(1, round(self.rate / (50 * quantum))) if master else 0
+        self.buffer, self.sent = bytearray(), 0
+
+    def _emit(self, data):
+        n = len(data) // self.stride
+        block = av.AudioFrame(format=self.fmt, layout=self.layout, samples=n)
+        block.planes[0].update(data)
+        block.sample_rate, block.pts, block.time_base = self.rate, self.sent, F(1, self.rate)
+        self.sent += n
+        for pkt in self.stream.encode(block):
+            self.mux(pkt)
+
+    def write(self, data):
+        if not self.chunk:
+            self._emit(data)
+            return
+        self.buffer.extend(data)
+        while len(self.buffer) >= self.chunk:
+            self._emit(self.buffer[:self.chunk])
+            del self.buffer[:self.chunk]
+
+    def finish(self):
+        if self.buffer:
+            self._emit(self.buffer)
+        for pkt in self.stream.encode(None):
+            self.mux(pkt)
+
+
 def render(tl, destination, opts, store, progress=lambda p: None, check=lambda: None):
     master = opts.profile == 'master'
     if opts.profile not in ('master', 'mp4', 'upload') or (master and (not opts.audio or opts.location)):
@@ -252,17 +295,22 @@ def render(tl, destination, opts, store, progress=lambda p: None, check=lambda: 
     path = safe_destination(Path(destination), root)
     if path.suffix.lower() != ('.mkv' if master else '.mp4') or path.exists():
         raise ValueError('Choose an unused filename with the correct extension. Nothing will be overwritten.')
-    if store.path.resolve().is_relative_to(root):
+    if inside_source(store.path.resolve(), root):
         raise ValueError('Desktop state would be written inside the recording source.')
     if shutil.disk_usage(path.parent).free < estimate(tl, opts) + 32*1024**2:
         raise ValueError('Not enough estimated free space. Choose another destination.')
     check()
     progress(Progress('Checking source formats', 0))
-    colors, spec = formats(tl, opts)
+    colors, spec = formats(tl, opts, check)
+    if master and spec and (tl.duration * spec[0]).denominator != 1:
+        raise ValueError('The selected master duration does not end on an original audio sample boundary.')
     timescale = math.lcm(1000, *(tr.base.denominator for tr in tl.tracks if not tr.error))
     if timescale > 2**31-1:
         raise ValueError('Incompatible camera time bases cannot share an exact MP4 clock.')
     base = F(1, 1000 if master else timescale)
+    timing = {'wall_origin': tl.origin.isoformat(), 'first_sample_seconds': str(tl.segments[0].wall),
+              'gaps': [{'media_seconds': str(p), 'wall_start_seconds': str(a), 'wall_end_seconds': str(b)}
+                       for p, a, b in tl.gaps]}
     fd, filename = tempfile.mkstemp(prefix='.teslacam-', suffix='.partial', dir=path.parent)
     os.close(fd)
     temp = Path(filename)
@@ -277,6 +325,8 @@ def render(tl, destination, opts, store, progress=lambda p: None, check=lambda: 
             mux_options = {} if master else {'movflags': '+faststart', 'video_track_timescale': str(timescale)}
             out = stack.enter_context(av.open(str(temp), 'w', format='matroska' if master else 'mp4',
                                                options=mux_options))
+            if master:
+                out.add_attachment('teslacam-timeline.json', 'application/json', json.dumps(timing).encode())
             v = out.add_stream('ffv1' if master else 'libx264', rate=30)
             v.width, v.height = tl.layout.width, tl.layout.height
             v.pix_fmt = 'yuv420p'
@@ -292,6 +342,7 @@ def render(tl, destination, opts, store, progress=lambda p: None, check=lambda: 
                 a.layout = channels
                 if not master:
                     a.bit_rate = 192000
+                audio_packets = AudioPackets(a, spec, master, out.mux)
             pos = F(0)
             pending = {}
 
@@ -322,24 +373,20 @@ def render(tl, destination, opts, store, progress=lambda p: None, check=lambda: 
                     local = wall - front.offset if front else F(0)
                     # Preserve the sample phase across video boundaries that do
                     # not coincide with a PCM sample. Only selection cuts matter.
-                    local += F(s0, rate) - pos
-                    if s1 > s0:
-                        pcm = sound.read(front, local, s1-s0)
+                    for start in range(s0, s1, rate):
+                        check()
+                        count = min(s1-start, rate)
+                        pcm = sound.read(front, local + F(start, rate) - pos, count)
                         if master:
                             a_digest.update(pcm)
-                        block = av.AudioFrame(format=fmt, layout=channels, samples=s1-s0)
-                        block.planes[0].update(pcm)
-                        block.sample_rate, block.pts, block.time_base = rate, s0, F(1, rate)
-                        for pkt in a.encode(block):
-                            out.mux(pkt)
+                        audio_packets.write(pcm)
                 pos = end
             mux_video(v.encode(None))
             if pending:
                 raise ValueError('Encoder dropped one or more original sample times.')
             if spec:
-                for pkt in a.encode(None):
-                    out.mux(pkt)
-        validate(temp, tl, base, stamps, master, v_digest, spec, a_digest, check, progress)
+                audio_packets.finish()
+        validate(temp, tl, base, stamps, master, colors, v_digest, spec, a_digest, check, progress)
         for tr in tl.tracks:
             if tr.identity and file_identity(tr.rec.path) != tr.identity:
                 raise ValueError('A source changed during export. Reopen and retry.')
@@ -353,7 +400,9 @@ def render(tl, destination, opts, store, progress=lambda p: None, check=lambda: 
         if file_identity(path) != identity:
             raise ValueError('Published file identity changed; no trusted receipt was created.')
         output = store.record(path, opts.profile, digest, tl, {**asdict(opts), 'selection': tl.selection.label,
-                              'kind': tl.selection.kind, 'width': tl.layout.width, 'height': tl.layout.height})
+                              'kind': tl.selection.kind, 'width': tl.layout.width, 'height': tl.layout.height,
+                              'video_codec': 'ffv1' if master else 'libx264', 'crf': None if master else 16,
+                              'audio_codec': codec if spec else None, 'video_time_base': str(base), **timing})
         progress(Progress('Export ready', 1))
         return output
     finally:
@@ -361,14 +410,16 @@ def render(tl, destination, opts, store, progress=lambda p: None, check=lambda: 
             temp.unlink()
 
 
-def validate(path, tl, base, stamps, master, expected_video, spec, expected_audio, check, progress):
+def validate(path, tl, base, stamps, master, colors, expected_video, spec, expected_audio, check, progress):
     actual_video, actual_audio = hashlib.sha256(), hashlib.sha256()
     with av.open(str(path)) as src:
         v = src.streams.video[0]
+        c = v.codec_context
         if ((v.width, v.height) != (tl.layout.width, tl.layout.height)
                 or bool(src.streams.audio) != bool(spec)
-                or v.codec_context.name != ('ffv1' if master else 'h264')):
-            raise ValueError('Export validation failed: unexpected dimensions, codec or audio tracks.')
+                or c.name != ('ffv1' if master else 'h264')
+                or (c.color_range, c.colorspace, c.color_primaries, c.color_trc) != colors):
+            raise ValueError('Export validation failed: unexpected dimensions, color, codec or audio tracks.')
         count = 0
         for frame in src.decode(v):
             check()
@@ -376,12 +427,16 @@ def validate(path, tl, base, stamps, master, expected_video, spec, expected_audi
                     frame.pts * frame.time_base != stamps[count] * base):
                 raise ValueError('Export validation failed: the presentation timeline changed.')
             if master:
+                end = stamps[count+1]*base if count+1 < len(stamps) else tl.duration
+                if (frame.pts+frame.duration)*frame.time_base != end:
+                    raise ValueError('Master frame duration changed.')
                 fingerprint(actual_video, frame)
             count += 1
             if count % 60 == 1:
                 progress(Progress('Validating decoded export', .72 + .24*count/len(stamps)))
         if (count != len(stamps) or (master and actual_video.digest() != expected_video.digest())
-                or src.duration is None or abs(F(src.duration, av.time_base)-tl.duration) > F(1, 1000)):
+                or src.duration is None or abs(F(src.duration, av.time_base)-tl.duration) >
+                (0 if master else F(1, 1000))):
             raise ValueError('Export validation failed: duration, decoded pixels or frame count changed.')
     if spec:
         with av.open(str(path)) as src:
@@ -390,7 +445,7 @@ def validate(path, tl, base, stamps, master, expected_video, spec, expected_audi
                 check()
                 if master:
                     expected = F(count, spec[0])
-                    if abs(block.pts * block.time_base - expected) > F(1, 2000):
+                    if block.pts * block.time_base != expected:
                         raise ValueError('Master audio timestamps changed.')
                     actual_audio.update(block.to_ndarray().tobytes())
                 count += block.samples

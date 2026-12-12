@@ -1,0 +1,43 @@
+# Watch a drive without making another video
+
+Unzip the **Windows x64** archive to your computer and double-click **TeslaCam.exe**. Keep the whole extracted folder together. On **Apple Silicon macOS 14 or newer**, unzip the native archive and move **TeslaCam.app** to Applications. Use a build you trust: personal builds are not signed with a Windows publisher certificate or notarized by Apple. Do not disable your system's security settings. Neither platform needs a terminal, Python, FFmpeg installation or Google account to watch.
+
+## Watch
+
+Choose **Open recording folder** and select a TeslaCam drive, a Saved/Sentry/Recent folder, or an event. Select an event time or **Full day** under a recording source. Flat RecentClips timestamps are individually selectable. Library discovery reads names, event metadata and clip headers; selecting a recording indexes its sample timestamps. Days follow the filename's local calendar time and split recordings at midnight. Events keep their full duration across midnight. On large drives indexing can take a moment.
+
+Front is centered above rear; left/right repeaters and pillars sit on their respective sides. The display scales to your screen, not the other way around. **Space** plays/pauses, **Left/Right** move five seconds, **F/Escape** enter/leave full screen, and **M** mutes. Front audio starts on if a compatible output device and source track are available. Seeking or buffering clears all camera views together. Watch creates no intermediate media and requires no destination.
+
+**Not recorded** means no sample covers this instant. **Unreadable** means a file exists but could not be read or decoded. Timeline marks show where all-camera gaps were skipped; hover over the timeline for times and lengths. An unreadable group of unknown duration gets a diagnostic marker, not a guessed minute. Overlapping copies of a camera are flagged; select the individual event to disambiguate them.
+
+## Export
+
+Pause at a representative point, select **Export recording**, and review the actual export preview, audio setting and location setting before choosing a destination outside the recording source. Camera tiles are padded, never scaled to fit. A larger source can enlarge the entire output. No camera labels or borders cover recorded pixels in the desktop exports.
+
+| Choose | Result |
+|---|---|
+| **High-quality MP4** | H.264 CRF 16, native tile dimensions, original sample transitions, optional front AAC audio. This is compressed, **not pixel-lossless**. |
+| **MP4 for YouTube** | Makes just one MP4 from the selection. **Muted** and **no app-added location** by default. Review before rendering. It does not sign in or upload. |
+| **Lossless FFV1 master** | Matroska with losslessly encoded decoded camera samples and unresampled front PCM. No decorations. Use for supported important events; it can be much larger than the inputs. |
+
+Exports currently support even-sized, square-pixel, progressive, unrotated 8-bit SDR YUV 4:2:0 cameras with matching color descriptions. The master refuses unreadable/overlapping video, incompatible audio, or a schedule it cannot reproduce *exactly* on the muxer's millisecond clock. For example, exact 24/36 fps samples between millisecond ticks cannot be represented in this master. Use MP4 for viewing or keep the source files; the app does not silently round a master or call a lossy fallback lossless. Gaps are removed as in Watch, with camera timing relative to each retained section. A master is not a copy of every original container, metadata field or encoded bitstream.
+
+Review free-space estimates (actual sizes vary). Rendering and decode validation run in the background. **Cancel export** removes the incomplete temporary output. New files are published only after validation; an existing filename is never overwritten. The master includes a small timing attachment mapping its compressed timeline back to the recording clock, including skipped gaps. Day location panels, when enabled, follow the current event instead of assigning the first event's address to the whole day. Hiding app-added metadata **cannot redact** signs, plates or details already visible in a camera image.
+
+## Upload, verify, then optionally reclaim space
+
+Only choose **YouTube uploads** if you want to send a prepared copy. Local watching and rendering do not use Google.
+
+1. In your own Google Cloud project, enable **YouTube Data API v3**. Configure the OAuth consent screen and add yourself as a test user if the app is in testing. Create an OAuth client of type **Desktop app** and download its JSON. Use the private setup control in the uploads window, not the recording drive, repository or a chat, to supply it. Protect the downloaded JSON yourself.
+2. Sign in through the **system browser** with the channel owner. The upload scope sends the video; the read-only scope checks processing as its owner. The app uses Windows Credential Manager or macOS Keychain for credentials, not the footage folder or the receipts database. Google testing-mode refresh tokens can expire; reconnect if prompted. Google quota, unverified-project restrictions and channel eligibility still apply.
+3. Select the app-prepared upload MP4, review the visibility (**Private** by default) and explicitly start transfer. On interruption, reopen this same receipt and resume/status-check instead of starting another upload. If completion cannot be identified safely, check your channel in YouTube Studio before taking further action.
+4. **Transferred** means YouTube returned a video ID, not that processing or high-resolution playback is complete. Refresh the processing status, then open the watch link as the owner. Check that the **desired resolution is actually selectable**, play several parts, and explicitly confirm playback quality in the app.
+5. Only then can you separately confirm Trash/Recycle Bin for **that exact app-created upload copy**. Originals, local MP4s and FFV1 masters are never eligible. Changed, moved, linked or unidentifiable files are refused; there is no permanent-delete fallback. Receipts stay on this computer. Trashing may not free space until **you** empty the OS Trash. **YouTube transcodes uploads; it is not an original-quality backup.**
+
+## For builders only
+
+Use native Python **3.12** in an isolated environment, install `requirements-build.txt`, then run `python packaging/build_desktop.py`. Windows builders need standalone x64 FFmpeg/FFprobe together (use `--ffmpeg-dir` for the real binaries, not shims). macOS builders need Apple Silicon, Xcode command-line tools and `make`. The default macOS helper build compiles a pinned FFmpeg source archive; no Homebrew libraries are needed on the user's Mac. Both packages contain Python, Qt, decoder libraries, both command-line media tools and license notices.
+
+For development, `python teslacam_desktop.py` launches the same UI. `python -m unittest discover -v` uses synthetic recordings; building the test inputs needs an FFmpeg with lavfi and libx264. Set `QT_QPA_PLATFORM=offscreen` for headless tests and `TESLACAM_NATIVE_TEST=1` for the actual 2896×1876 + five 1448×938 mixed-rate workload. Tests use no personal recording, live Google account or publication.
+
+The manually dispatched **Personal desktop builds** workflow targets Windows x64 and a native Apple Silicon runner, producing separate portable archives. It unpacks and smoke-tests each on a fresh VM without installing the project or media tools. Defining the workflow is not evidence that a particular Mac artifact has built or launched; check its actual run. The old CLI and its installation scripts remain separate: see [the CLI guide](USER_GUIDE.md).
