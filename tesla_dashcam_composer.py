@@ -4,7 +4,7 @@ Tesla Dashcam Multi-Camera Composer
 ====================================
 Combines all 6 Tesla camera angles into a single composite video.
 
-NATIVE RESOLUTION - no downscaling, no quality loss:
+LEGACY TARGET RESOLUTIONS (the default MP4 encoders are lossy):
 
     Front camera  : 2896 x 1876   (2x resolution of all others)
     Side cameras  : 1448 x 938    (back, repeaters, pillars)
@@ -26,7 +26,7 @@ NATIVE RESOLUTION - no downscaling, no quality loss:
     Camera layout maps to real Tesla camera positions:
     Left cameras on left, front centered, right cameras on right.
     Back centered below front. Metadata split into two bottom panels.
-    All cameras shown at their native resolution - zero quality loss.
+    Other source dimensions are scaled to fit. Labels cover some pixels.
 
 FPS: 36 fps by default (matches Tesla's high-light recording rate).
      Use --fps 24, --fps 30, or --fps auto (detect from source clips).
@@ -67,7 +67,6 @@ Requirements:
 
 import os
 import sys
-import re
 import json
 import subprocess
 import tempfile
@@ -81,15 +80,8 @@ from datetime import datetime
 
 # --- Camera Configuration -------------------------------------------------
 
-# Input order for ffmpeg (determines stream indices 0-5)
-CAMERAS = [
-    'front',           # [0] center (dominant)       2896x1876
-    'back',            # [1] bottom-center (padded)  1448x938 -> 2896x938
-    'left_repeater',   # [2] top-left                1448x938
-    'right_repeater',  # [3] top-right               1448x938
-    'left_pillar',     # [4] mid-left                1448x938
-    'right_pillar',    # [5] mid-right               1448x938
-]
+from teslacam.layout import CAMERAS, SOURCE_FOLDERS, FRONT_W, FRONT_H, SIDE_W, SIDE_H
+from teslacam.names import FOLDER
 
 # --- Native Resolution Layout ---------------------------------------------
 #
@@ -113,13 +105,8 @@ CAMERAS = [
 #  Camera layout maps to real Tesla camera positions:
 #  Left cameras on left, front centered, right cameras on right.
 #  Back centered below front. Metadata in two bottom corner panels.
-#  All cameras at their native resolution - zero quality loss.
+#  The target sizes do not make a compressed encode pixel-lossless.
 #
-
-FRONT_W  = 2896
-FRONT_H  = 1876
-SIDE_W   = 1448
-SIDE_H   = 938
 
 OUTPUT_WIDTH  = FRONT_W + SIDE_W + SIDE_W    # 5792
 OUTPUT_HEIGHT = FRONT_H + SIDE_H             # 2814
@@ -134,8 +121,6 @@ GRID_THICKNESS = 4
 DEFAULT_FPS = 36
 
 # --- Source Folders --------------------------------------------------------
-
-SOURCE_FOLDERS = ['SavedClips', 'SentryClips', 'RecentClips']
 
 # --- Platform Detection ----------------------------------------------------
 
@@ -783,7 +768,7 @@ def scan_source_dir(src_dir):
     for entry in sorted(os.listdir(src_dir)):
         full_path = os.path.join(src_dir, entry)
         if os.path.isdir(full_path):
-            m = re.match(r'^(\d{4}-\d{2}-\d{2})(_\d{2}-\d{2}-\d{2})?$', entry)
+            m = FOLDER.fullmatch(entry)
             if m:
                 date_key = m.group(1)
                 day_groups[date_key][entry] = full_path
@@ -1336,9 +1321,8 @@ def process_day(date_str, event_dict, output_dir,
         return {'label': date_str, 'success': False, 'output_path': None,
                 'encode_time': 0, 'output_size': 0, 'clip_count': 0}
 
-    # Use metadata from the first event folder
-    first_folder = list(event_dict.values())[0]
-    event_info   = load_event_json(first_folder)
+    # One static panel cannot safely describe several locations.
+    event_info = load_event_json(next(iter(event_dict.values()))) if len(event_dict) == 1 else {}
 
     print(f'  Clips  : {len(all_clip_sets)} total')
     print(f'  Range  : {all_clip_sets[0][0]}  ->  {all_clip_sets[-1][0]}')
@@ -1411,7 +1395,7 @@ EXAMPLES:
         help='Re-process even if already tracked as completed')
     parser.add_argument('--crf', type=int, default=18,
         help='Quality: CRF for libx264 / CQ for NVENC/VT. '
-             '0=lossless, 18=visually lossless (default), 23=good, 28=smaller')
+             '0=highest quality (not a source-preserving master), 18=default, 28=smaller')
     parser.add_argument('--preset', default='slow',
         choices=['ultrafast','superfast','veryfast','faster','fast',
                  'medium','slow','slower','veryslow'],

@@ -5,7 +5,7 @@
 <h1 align="center">Tesla Dashcam Composer</h1>
 
 <p align="center">
-  <b>Combine all 6 Tesla camera angles into a single cinematic ultrawide video — at full native resolution, with zero quality loss.</b>
+  <b>Watch your cameras together, or export one car-mapped ultrawide video.</b>
 </p>
 
 <p align="center">
@@ -17,6 +17,10 @@
 </p>
 
 ---
+
+## Desktop app
+
+**Watch first:** open a drive or folder, choose an event or day, and play the original camera files in sync. No rendering, account or output folder is required. Export a high-quality H.264 MP4 for viewing/YouTube, or a separate **`.master.mp4`** with FFV1, exact 24/36 fps or mixed camera timing, and original front PCM. Only a prepared upload copy is eligible for the private-by-default YouTube flow. See the [desktop guide](DESKTOP_GUIDE.md) for portable builds, supported lossless inputs, privacy choices and safe cleanup. The commands below document the **legacy CLI**.
 
 ## Output Layout
 
@@ -42,14 +46,14 @@ The composer creates a **5792 × 2814 px** (~2:1 cinematic ultrawide) canvas wit
 - **Event Info** and **Location** panels overlay metadata from `event.json`
 - **Audio** from the front camera (the only Tesla camera with a microphone)
 
-> Every pixel is native resolution — **no downscaling, no quality loss.**
+> These are the CLI's fixed target dimensions. Other inputs are scaled to fit; labels and grid lines alter pixels, and the default encoder is lossy.
 
 ---
 
 ## Features
 
 - **All 6 cameras** composed into a single widescreen video
-- **Zero quality loss** — all cameras at native resolution
+- **Large output canvas** for the listed camera sizes; resolution and compression quality are different
 - **Car-mapped layout** — cameras positioned to match real Tesla positions
 - **GPU acceleration** — NVIDIA NVENC (Windows) / Apple VideoToolbox (macOS)
 - **Cross-platform** — Windows & macOS (Apple Silicon supported)
@@ -167,7 +171,7 @@ python tesla_dashcam_composer.py [OPTIONS]
 | `--force`           | `-f`  | Re-process already-completed events                | —              |
 | `--gpu`             |       | GPU encoding (NVENC on Win, VideoToolbox on Mac)   | CPU            |
 | `--fps N\|auto`     |       | Target frame rate (`36`, `auto`, or any integer)   | `36`           |
-| `--crf N`           |       | Quality level (0 = lossless, 18 = default, 28 = smaller) | `18`   |
+| `--crf N`           |       | Quality level (0 = highest, 18 = default, 28 = smaller; not an archival guarantee) | `18`   |
 | `--preset NAME`     |       | CPU encoding speed (ignored with `--gpu`)          | `slow`         |
 | `--dry-run`         |       | Preview task list without encoding                 | —              |
 
@@ -244,8 +248,8 @@ GPU encoding is **5–8× faster** than CPU with comparable quality. Always use 
 
 | CRF | Quality             | File Size | Notes           |
 |-----|---------------------|-----------|-----------------|
-| 0   | Lossless            | Enormous  | Archival only   |
-| **18** | **Visually lossless** | **Large** | **Default**  |
+| 0   | Highest             | Enormous  | The CLI still applies filters; GPU modes are not guaranteed lossless |
+| **18** | **High quality** | **Large** | **Default, lossy**  |
 | 23  | Very good           | Moderate  | Good balance    |
 | 28  | Good                | Smaller   | Save disk space |
 
@@ -422,7 +426,7 @@ python tesla_dashcam_composer.py --all --preset ultrafast --crf 23
 - Use `--dry-run` to preview before committing to a long encode
 - Process one event first to verify quality before running `--all`
 - Always use `--gpu` if your hardware supports it (5–8× faster)
-- CRF 18 (default) is visually lossless but large — try CRF 23 for a good balance
+- CRF 18 (default) is high quality but lossy — try CRF 23 for a smaller file
 - The tracking database persists even if you delete output videos
 - Check `ComposedVideos/processing_report.md` for detailed session stats
 

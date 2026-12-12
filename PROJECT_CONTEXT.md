@@ -1,6 +1,6 @@
 # Tesla Dashcam Composer - Project Context
 
-> **Purpose**: Full technical reference for AI assistants working on this project.
+> **Scope**: Legacy CLI reference. The integrated desktop player, export and upload paths are described in [DESKTOP_GUIDE.md](DESKTOP_GUIDE.md).
 > Last updated: 2026-02-21
 
 ---
@@ -12,7 +12,7 @@ Script location: `tesla_dashcam_composer.py` (inside TeslaCam directory)
 
 **Key design goals (current version):**
 - **Cross-platform** - runs on Windows and macOS (Apple Silicon M-series supported)
-- **Zero quality loss** - output at native camera resolution, no downscaling
+- **Fixed target sizes** - match the listed camera dimensions; labels, FPS conversion and default encoding are not lossless
 - **Front-dominant layout** - front camera at 2x size (4x pixel area), centered in car-mapped grid
 - **Car-mapped positioning** - cameras arranged to match real Tesla camera positions
 - **Configurable FPS** - default 36 fps; supports `--fps auto` (detect from clips) or explicit value
@@ -134,7 +134,7 @@ Known `reason` values:
 - Front camera is the primary driving view and Tesla's highest-resolution camera
 - 2:1 ultrawide aspect ratio is cinematic and modern (common in phones/displays)
 - Front camera's 2x resolution means it naturally occupies double the visual space
-- All cameras remain at native resolution - zero quality loss
+- The listed camera dimensions fit the canvas, but dimensions alone do not ensure pixel fidelity
 - Bottom corner panels use otherwise-wasted space for useful metadata
 - Metadata split into Event Info (left) and Location (right) for clarity
 
@@ -211,7 +211,7 @@ meta_r(1448x938)  at (4344, 1876)     <- location panel
 - **Processing tracking (SQLite)**: A `processing_history.db` in the output directory records every successful encode. Before processing, the DB is checked to skip already-completed videos. `--force` overrides this. Tracking is independent of output file existence - users can delete composed videos (e.g. after uploading elsewhere) without losing the processing history.
 - **Auto-generated reports**: Each session produces a Markdown report in `ComposedVideos/reports/` with system config, encoding settings, per-video timing/size, and performance summary. A `processing_report.md` in the output root always contains the latest report.
 - **~2:1 ultrawide aspect ratio** (5792:2814 = ~2.058:1): Cinematic format that accommodates the front camera's dominant position naturally. Works well on modern widescreen displays.
-- **No downscaling**: All cameras rendered at native pixel dimensions. Canvas is computed to fit them exactly.
+- **Legacy fixed layout**: Sources with different dimensions scale to fit. Desktop exports instead grow the canvas to retain source dimensions.
 - **concat demuxer** (not concat filter): efficient sequential joining without re-encoding
 - **`force_original_aspect_ratio=decrease` + `pad`**: safe scaling that never distorts or crops
 - **GPU VBR mode**: NVENC `-rc vbr -cq N` gives quality-based variable bitrate

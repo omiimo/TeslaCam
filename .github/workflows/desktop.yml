@@ -1,0 +1,87 @@
+name: Personal desktop builds
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            artifact: TeslaCam-Windows-x64
+          - os: macos-15
+            arch: arm64
+            artifact: TeslaCam-macOS-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - if: runner.os == 'Windows'
+        run: python -m pip install -r requirements-build.txt
+      - if: runner.os == 'macOS'
+        run: python -m pip install --only-binary=:all: --require-hashes -r packaging/requirements-macos-arm64.lock
+      - if: runner.os == 'Windows'
+        run: choco install ffmpeg --yes --no-progress
+      - if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
+      - name: Synthetic behavior checks (no Google account or drive)
+        run: python -m unittest discover -v
+        env:
+          QT_QPA_PLATFORM: offscreen
+          TESLACAM_NATIVE_TEST: '1'
+      - if: runner.os == 'Windows'
+        name: Freeze with the real static binaries, not Chocolatey shims
+        shell: pwsh
+        run: |
+          $ff = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Recurse -Filter ffmpeg.exe |
+            Where-Object { Test-Path (Join-Path $_.DirectoryName 'ffprobe.exe') } | Select-Object -First 1
+          if (!$ff) { throw 'Static FFmpeg tools not found' }
+          python packaging\build_desktop.py --ffmpeg-dir "$($ff.DirectoryName)"
+      - if: runner.os == 'macOS'
+        run: python packaging/build_desktop.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}.zip
+          retention-days: 7
+          compression-level: 0
+
+  unpack-and-launch:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            artifact: TeslaCam-Windows-x64
+          - os: macos-15
+            artifact: TeslaCam-macOS-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      # Fresh runner; no checkout, setup-python, Homebrew or package install.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive TeslaCam-Windows-x64.zip unpacked
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process .\unpacked\TeslaCam\TeslaCam.exe -ArgumentList '--bundle-smoke smoke.txt' -Wait -PassThru
+          if (Test-Path smoke.txt) { Get-Content smoke.txt }
+          if ($p.ExitCode -ne 0 -or !(Test-Path smoke.txt)) { throw "Bundle smoke failed: $($p.ExitCode)" }
+      - if: runner.os == 'macOS'
+        run: |
+          ditto -x -k TeslaCam-macOS-arm64.zip unpacked
+          codesign --verify --deep --strict unpacked/TeslaCam.app
+          PATH=/usr/bin:/bin unpacked/TeslaCam.app/Contents/MacOS/TeslaCam --bundle-smoke "$PWD/smoke.txt" || { cat smoke.txt; exit 1; }
+          cat smoke.txt
