@@ -7,6 +7,7 @@ import os
 import sqlite3
 import stat
 import sys
+import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,19 +32,27 @@ def protected_root(root):
     root = Path(root).resolve()
     if sys.platform == 'win32' and ctypes.windll.kernel32.GetDriveTypeW(str(root.anchor)) == 2:
         return Path(root.anchor)
-    if sys.platform == 'darwin' and root.parts[1:2] == ('Volumes',):
+    if sys.platform == 'darwin' and len(root.parts) >= 3 and root.parts[1].casefold() == 'volumes':
         return Path(*root.parts[:3])
     if root.name.lower() == 'teslacam' and root.parent == Path(root.anchor):
         return root.parent
     return root
 
 
+def inside_source(path, source_root):
+    def normalized(p):
+        return tuple(unicodedata.normalize('NFC', part).casefold() for part in p.parts)
+    root = normalized(source_root)
+    return normalized(path)[:len(root)] == root
+
+
 def safe_destination(path, source_root):
     path = no_links(path)
-    if path.is_relative_to(source_root):
-        raise ValueError('Choose a destination outside the recording folder or input drive.')
     if not path.parent.is_dir():
         raise ValueError('Choose an existing destination folder.')
+    path = path.parent.resolve(strict=True) / path.name
+    if inside_source(path, source_root):
+        raise ValueError('Choose a destination outside the recording folder or input drive.')
     if os.name == 'nt' and (path.is_reserved() or ':' in str(path)[len(path.anchor):]):
         raise ValueError('Choose an ordinary local output filename.')
     return path
