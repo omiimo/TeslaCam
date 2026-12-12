@@ -1,11 +1,12 @@
 """Windowed desktop entry point. No CLI setup, discovery or account side effects."""
 
-from teslacam.watch import Window, application
+from teslacam.desktop import DesktopWindow
+from teslacam.watch import application
 
 
 def main():
     app = application()
-    win = Window()
+    win = DesktopWindow()
     win.show()
     return app.exec()
 

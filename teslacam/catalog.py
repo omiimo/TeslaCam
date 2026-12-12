@@ -1,16 +1,12 @@
 """Read-only recording discovery. Opening a library never opens a database."""
 
 import json
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .layout import CAMERAS, SOURCE_FOLDERS
-
-STAMP = r'\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
-FOLDER = re.compile(rf'(?:{STAMP}|\d{{4}}-\d{{2}}-\d{{2}})$')
-FILE = re.compile(rf"({STAMP})-({'|'.join(CAMERAS)})\.mp4$", re.I | re.ASCII)
+from .layout import SOURCE_FOLDERS
+from .names import FILE, FOLDER
 
 
 @dataclass(frozen=True)

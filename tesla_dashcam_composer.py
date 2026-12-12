@@ -82,6 +82,7 @@ from datetime import datetime
 # --- Camera Configuration -------------------------------------------------
 
 from teslacam.layout import CAMERAS, SOURCE_FOLDERS, FRONT_W, FRONT_H, SIDE_W, SIDE_H
+from teslacam.names import FOLDER
 
 # --- Native Resolution Layout ---------------------------------------------
 #
@@ -768,7 +769,7 @@ def scan_source_dir(src_dir):
     for entry in sorted(os.listdir(src_dir)):
         full_path = os.path.join(src_dir, entry)
         if os.path.isdir(full_path):
-            m = re.match(r'^(\d{4}-\d{2}-\d{2})(_\d{2}-\d{2}-\d{2})?$', entry)
+            m = FOLDER.fullmatch(entry)
             if m:
                 date_key = m.group(1)
                 day_groups[date_key][entry] = full_path
@@ -1321,9 +1322,8 @@ def process_day(date_str, event_dict, output_dir,
         return {'label': date_str, 'success': False, 'output_path': None,
                 'encode_time': 0, 'output_size': 0, 'clip_count': 0}
 
-    # Use metadata from the first event folder
-    first_folder = list(event_dict.values())[0]
-    event_info   = load_event_json(first_folder)
+    # One static panel cannot safely describe several locations.
+    event_info = load_event_json(next(iter(event_dict.values()))) if len(event_dict) == 1 else {}
 
     print(f'  Clips  : {len(all_clip_sets)} total')
     print(f'  Range  : {all_clip_sets[0][0]}  ->  {all_clip_sets[-1][0]}')
@@ -1396,7 +1396,7 @@ EXAMPLES:
         help='Re-process even if already tracked as completed')
     parser.add_argument('--crf', type=int, default=18,
         help='Quality: CRF for libx264 / CQ for NVENC/VT. '
-             '0=lossless, 18=visually lossless (default), 23=good, 28=smaller')
+             '0=highest quality (not a source-preserving master), 18=default, 28=smaller')
     parser.add_argument('--preset', default='slow',
         choices=['ultrafast','superfast','veryfast','faster','fast',
                  'medium','slow','slower','veryslow'],
